@@ -24,7 +24,7 @@ export type SidebarAgentRow = {
   identifierName: string | null;
   /** Self: true when this agent no longer holds the ID (it was unassigned or moved to someone else). The row stays, with the ID shown in red. */
   unassigned: boolean;
-  /** Self: who holds the ID now when it moved away from this agent; shown as "ID [NEW AGENT]". */
+  /** Self: who holds the ID now when it moved away from this agent; shown muted after the label as "→ NEW AGENT". */
   newAgentNames: string[];
 };
 
@@ -34,9 +34,9 @@ export type SidebarAssignment = { agentId: string; identifierId: string; identif
 /** Red text for an ID that was unassigned from the agent whose view it is in (Self company view). */
 export const UNASSIGNED_ID_CLASS = "text-[#d92d20]";
 
-/** "ID NAME" or, when the ID moved to someone else, "ID NAME [NEW AGENT]". */
-export function identifierDisplayLabel(identifierName: string, newAgentNames: string[] = []) {
-  return newAgentNames.length ? `${identifierName} [${newAgentNames.join(", ")}]` : identifierName;
+/** Muted suffix naming who holds a moved ID now: " → COMP" (empty when nobody does). */
+export function newHolderSuffix(newAgentNames: string[] = []) {
+  return newAgentNames.length ? ` → ${newAgentNames.join(", ")}` : "";
 }
 
 /** Current holders of each ID: identifierId -> agent names (in assignment order, de-duplicated). */
@@ -76,8 +76,8 @@ export function splitOnIdentifier(text: string, identifierName: string): [string
  * Agent sidebar rows. WhatsApp: one row per agent, just the name (unchanged).
  * Self: one row per agent–ID pair, "NAME (ID NAME)" using the ID's name (never a database id), tied to that ID;
  * an agent with no ID under this company shows just the name. IDs sorted by name.
- * A pair whose assignment was closed (ID unassigned or moved) is kept in place, flagged unassigned, and labelled
- * "NAME (ID NAME [NEW AGENT])" when someone else holds the ID now, so the old entries stay reachable.
+ * A pair whose assignment was closed (ID unassigned or moved) is kept in place, flagged unassigned and labelled "NAME [ID NAME]"
+ * (the page shows the ID in red, plus a muted "→ NEW AGENT" when someone else holds it now), so the old entries stay reachable.
  */
 export function sidebarAgentRows(type: string | null | undefined, agents: { id: string; name: string }[], assignments: SidebarAssignment[]): SidebarAgentRow[] {
   const plain = (agent: { id: string; name: string }): SidebarAgentRow => ({ key: agent.id, agentId: agent.id, identifierId: null, label: agent.name, agentName: agent.name, identifierName: null, unassigned: false, newAgentNames: [] });
@@ -94,7 +94,7 @@ export function sidebarAgentRows(type: string | null | undefined, agents: { id: 
     if (!ids.size) return [plain(agent)];
     return [...ids].sort((a, b) => a[1].name.localeCompare(b[1].name, "en", { sensitivity: "base" })).map(([identifierId, { name, open }]) => {
       const newAgentNames = open ? [] : (holders.get(identifierId) ?? []).filter((item) => item.agentId !== agent.id).map((item) => item.name).filter(Boolean);
-      return { key: `${agent.id}:${identifierId}`, agentId: agent.id, identifierId, label: `${agent.name} (${identifierDisplayLabel(name, newAgentNames)})`, agentName: agent.name, identifierName: name, unassigned: !open, newAgentNames };
+      return { key: `${agent.id}:${identifierId}`, agentId: agent.id, identifierId, label: open ? `${agent.name} (${name})` : `${agent.name} [${name}]`, agentName: agent.name, identifierName: name, unassigned: !open, newAgentNames };
     });
   });
 }

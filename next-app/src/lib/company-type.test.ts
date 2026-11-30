@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { companyInterface, companyTypeLabel, filteredRunningBalances, identifierAssignmentState, identifierDisplayLabel, sidebarAgentRows, splitOnIdentifier } from "./company-type";
+import { companyInterface, companyTypeLabel, filteredRunningBalances, identifierAssignmentState, newHolderSuffix, sidebarAgentRows, splitOnIdentifier } from "./company-type";
 
 const agents = [{ id: "a1", name: "UPENDRA" }, { id: "a2", name: "PV" }];
 const assignments = [{ agentId: "a1", identifierId: "i2", identifierName: "UPENDRAVL25" }, { agentId: "a1", identifierId: "i1", identifierName: "UPENDRAGL25" }, { agentId: "a1", identifierId: "i1", identifierName: "UPENDRAGL25" }];
@@ -32,15 +32,15 @@ describe("company type", () => {
       { agentId: "comp", identifierId: "b1", identifierName: "BST77701", open: true },
       { agentId: "pv", identifierId: "b2", identifierName: "BST77702", open: true },
     ];
-    it("keeps the ID on the old agent's sidebar (it used to vanish), flagged unassigned with the new agent in brackets", () => {
+    it("keeps the ID on the old agent's sidebar (it used to vanish) as PV [BST77701], flagged unassigned, new holder kept separately", () => {
       const rows = sidebarAgentRows("SELF", people, moved);
-      expect(rows.map((row) => row.label)).toEqual(["PV (BST77701 [COMP])", "PV (BST77702)", "COMP (BST77701)"]);
+      expect(rows.map((row) => row.label)).toEqual(["PV [BST77701]", "PV (BST77702)", "COMP (BST77701)"]);
       expect(rows.map((row) => row.unassigned)).toEqual([true, false, false]);
       expect(rows[0]).toMatchObject({ agentId: "pv", identifierId: "b1", identifierName: "BST77701", newAgentNames: ["COMP"] });
     });
     it("unassigned with nobody new: still listed, no brackets", () => {
       const rows = sidebarAgentRows("SELF", people, [{ agentId: "pv", identifierId: "b1", identifierName: "BST77701", open: false }]);
-      expect(rows.map((row) => [row.label, row.unassigned])).toEqual([["PV (BST77701)", true], ["COMP", false]]);
+      expect(rows.map((row) => [row.label, row.unassigned, row.newAgentNames])).toEqual([["PV [BST77701]", true, []], ["COMP", false, []]]);
     });
     it("an agent re-assigned to the same ID is shown normally", () => {
       const rows = sidebarAgentRows("SELF", people, [{ agentId: "pv", identifierId: "b1", identifierName: "BST77701", open: false }, { agentId: "pv", identifierId: "b1", identifierName: "BST77701", open: true }]);
@@ -61,8 +61,8 @@ describe("company type", () => {
       expect(identifierAssignmentState("pv", "b9", open)).toEqual({ unassigned: true, newAgentNames: [] });
     });
     it("labels and remark split", () => {
-      expect(identifierDisplayLabel("BST77701", ["COMP"])).toBe("BST77701 [COMP]");
-      expect(identifierDisplayLabel("BST77701", [])).toBe("BST77701");
+      expect(newHolderSuffix(["COMP"])).toBe(" → COMP");
+      expect(newHolderSuffix([])).toBe("");
       expect(splitOnIdentifier("Settlement BST77701", "BST77701")).toEqual(["Settlement ", "BST77701", ""]);
       expect(splitOnIdentifier("Commission bst77701 x", "BST77701")).toEqual(["Commission ", "bst77701", " x"]);
       expect(splitOnIdentifier("Settlement BST777012", "BST77701")).toBeNull();
