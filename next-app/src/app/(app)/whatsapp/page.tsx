@@ -1,7 +1,4 @@
 import type { Metadata } from "next";
-import Image from "next/image";
-import QRCode from "qrcode";
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { LiveRefresh } from "@/components/ui/live-refresh";
@@ -12,7 +9,9 @@ import { hasPermission, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { pageRows } from "@/lib/paging";
-import { initializeWhatsAppAction, logoutWhatsAppAction } from "./actions";
+import { connectionStateAction } from "./module/actions";
+import { ConnectionControl } from "./module/connection-control";
+import { ConnectionDetails } from "./connection-details";
 import { DeliveryForm } from "./delivery-form";
 import { stamp } from "@/lib/format";
 import { refreshChatsFromBridge, seedChatsFromDeliveries } from "@/lib/services/whatsapp-chat";
@@ -63,7 +62,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
     }
     inboundStored = (await db.whatsAppChatMessage.count({ where: { connectionId: connection.id, fromMe: false } })) > 0;
   }
-    const qrData = connection?.qrCode && connection.status === "QR_READY" ? await QRCode.toDataURL(connection.qrCode, { width: 220, margin: 1, errorCorrectionLevel: "M" }) : null;
+  const linked = await connectionStateAction("baileys");
   const reportOptions = reports.map((report) => ({ id: report.id, label: `${report.company?.name || "Company"} · ${report.type.replaceAll("_", " ")} · ${report.format} · ${stamp(report.generatedAt)}` }));
   const enabled = process.env.WHATSAPP_DELIVERY_ENABLED === "true";
   const byDelivery = new Map(deliveries.map((row) => [row.id, row]));
@@ -108,20 +107,10 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
 
   return <>
     <LiveRefresh active={tab === "chat" || connection?.status === "INITIALIZING" || connection?.status === "QR_READY"} intervalMs={tab === "chat" ? 5000 : 3000} />
-    <PageHeader title="WhatsApp" />
-    <div className="mb-3 grid gap-3 lg:grid-cols-[300px_1fr]">
-      <section className="rounded-lg border bg-white p-3">
-        <div className="flex items-center justify-between"><h2 className="text-sm font-bold">Primary connection</h2><StatusBadge tone={connection?.status === "CONNECTED" ? "success" : connection?.status === "FAILED" ? "danger" : connection?.status === "QR_READY" ? "warning" : "neutral"}>{connection?.status || "DISCONNECTED"}</StatusBadge></div>
-        <dl className="mt-3 space-y-2 text-xs">
-          <div className="flex justify-between gap-3"><dt className="text-[#647386]">Environment</dt><dd className="font-semibold">{enabled ? "Delivery enabled" : "Safe local mode"}</dd></div>
-          <div className="flex justify-between gap-3"><dt className="text-[#647386]">Phone</dt><dd className="font-mono">{connection?.phoneNumber || "-"}</dd></div>
-          <div className="flex justify-between gap-3"><dt className="text-[#647386]">Last connected</dt><dd>{stamp(connection?.lastConnectedAt) || "Never"}</dd></div>
-        </dl>
-        {connection?.lastError ? <p className="mt-3 rounded-md bg-[#fff4e5] p-2 text-xs text-[#8a4b08]">{connection.lastError}</p> : null}
-        <div className="mt-3 flex gap-2">{canConnect ? <form autoComplete="off" action={initializeWhatsAppAction}><Button type="submit">Initialize</Button></form> : null}{canDisconnect && connection ? <form autoComplete="off" action={logoutWhatsAppAction}><Button type="submit" variant="secondary">Logout</Button></form> : null}</div>
-      </section>
-      <section className="grid min-h-[220px] place-items-center rounded-lg border bg-white p-3">{qrData ? <div className="text-center"><Image src={qrData} alt="WhatsApp login QR code" width={220} height={220} unoptimized className="mx-auto" /></div> : <div className="text-center"><p className="text-sm font-semibold text-[#31435a]">No QR code available</p></div>}</section>
-    </div>
+    <PageHeader title="WhatsApp" actions={<>
+      <ConnectionControl provider="baileys" view={linked.view} canConnect={canConnect} canDisconnect={canDisconnect} iconTrigger />
+      <ConnectionDetails status={linked.view.label} delivery={enabled} phone={connection?.phoneNumber ?? null} lastConnected={stamp(connection?.lastConnectedAt)} lastError={connection?.lastError ?? null} />
+    </>} />
     {canSend && reportOptions.length ? <DeliveryForm reports={reportOptions} /> : null}
     <Tabs className="mt-3 mb-3" label="WhatsApp history" minTabWidth={160} active={tab} items={[{ key: "history", label: "Delivery history", href: "/whatsapp?tab=history" }, { key: "chat", label: "Web WhatsApp", href: "/whatsapp?tab=chat" }, { key: "module", label: "Module", href: "/whatsapp/module" }]} />
     {tab === "chat" ? (

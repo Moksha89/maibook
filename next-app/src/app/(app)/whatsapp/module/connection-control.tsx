@@ -44,7 +44,12 @@ function QrLogin({ initial }: { initial: ControlView }) {
   );
 }
 
-export function ConnectionControl({ provider, view, canConnect, canDisconnect }: { provider: "cloud" | "baileys"; view: ControlView; canConnect: boolean; canDisconnect: boolean }) {
+/** Minimal WhatsApp glyph (speech bubble with handset), drawn in currentColor. */
+export function WhatsAppGlyph({ className }: { className?: string; strokeWidth?: number }) {
+  return <svg viewBox="0 0 24 24" aria-hidden className={className} fill="currentColor"><path d="M12 2.2a9.7 9.7 0 0 0-8.4 14.6L2.3 21.7l5-1.3A9.7 9.7 0 1 0 12 2.2Zm0 17.7a8 8 0 0 1-4.1-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8 8 0 1 1 12 19.9Zm4.4-6c-.2-.1-1.4-.7-1.7-.8-.2-.1-.4-.1-.5.1l-.8.9c-.1.2-.3.2-.5.1a6.6 6.6 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.5-.4h-.5a.9.9 0 0 0-.7.3 2.8 2.8 0 0 0-.9 2.1 4.9 4.9 0 0 0 1 2.6 11.2 11.2 0 0 0 4.3 3.8c1.6.7 2.2.7 3 .6a2.6 2.6 0 0 0 1.7-1.2 2.1 2.1 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3Z" /></svg>;
+}
+
+export function ConnectionControl({ provider, view, canConnect, canDisconnect, iconTrigger = false }: { provider: "cloud" | "baileys"; view: ControlView; canConnect: boolean; canDisconnect: boolean; iconTrigger?: boolean }) {
   if (view.state === "connected") {
     return <div className="flex items-center gap-1.5">
       <StatusBadge tone="success">Connected</StatusBadge>
@@ -54,7 +59,9 @@ export function ConnectionControl({ provider, view, canConnect, canDisconnect }:
   if (provider === "baileys" && view.login && canConnect) {
     return <div className="flex items-center gap-1.5">
       {view.state !== "disconnected" ? <StatusBadge tone={view.tone}>{view.label}</StatusBadge> : null}
-      <FormModal trigger="Login" title="WhatsApp login" size="sm"><QrLogin initial={view} /></FormModal>
+      {iconTrigger
+        ? <FormModal compact trigger="WhatsApp login" title="WhatsApp login" size="sm" triggerIcon={WhatsAppGlyph} triggerClassName="!bg-[#25d366] !text-white hover:!bg-[#1da851]"><QrLogin initial={view} /></FormModal>
+        : <FormModal trigger="Login" title="WhatsApp login" size="sm"><QrLogin initial={view} /></FormModal>}
     </div>;
   }
   return <StatusBadge tone={view.tone}>{view.label}</StatusBadge>;

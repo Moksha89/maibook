@@ -4,10 +4,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { Button, type PillIcon } from "@/components/ui/button";
 import { ModalCloseContext } from "@/components/ui/modal-context";
 
-export function FormModal({ trigger, title, children, size = "lg", compact = false, triggerClassName }: { trigger: string; title: string; children: React.ReactNode; size?: "sm" | "md" | "lg" | "xl"; compact?: boolean; triggerClassName?: string }) {
+export function FormModal({ trigger, title, children, size = "lg", compact = false, triggerClassName, triggerIcon }: { trigger: string; title: string; children: React.ReactNode; size?: "sm" | "md" | "lg" | "xl"; compact?: boolean; triggerClassName?: string; triggerIcon?: PillIcon }) {
   const [open, setOpen] = useState(false);
   const titleId = useId();
   const openerRef = useRef<HTMLButtonElement>(null);
@@ -36,7 +36,7 @@ export function FormModal({ trigger, title, children, size = "lg", compact = fal
   }, [open]);
   const width = size === "xl" ? "max-w-5xl" : size === "md" ? "max-w-xl" : size === "sm" ? "max-w-md" : "max-w-3xl";
   return <>
-    {compact ? <Button ref={openerRef} type="button" size="xs" iconOnly variant="secondary" className={triggerClassName} onClick={() => setOpen(true)}>{trigger}</Button> : <Button ref={openerRef} type="button" onClick={() => setOpen(true)}>{trigger}</Button>}
+    {compact ? <Button ref={openerRef} type="button" size="xs" iconOnly variant="secondary" icon={triggerIcon} className={triggerClassName} onClick={() => setOpen(true)}>{trigger}</Button> : <Button ref={openerRef} type="button" onClick={() => setOpen(true)}>{trigger}</Button>}
     {open ? createPortal(<div className="fixed inset-0 z-[70] flex items-end justify-center p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <button type="button" className="absolute inset-0 bg-[#08111f]/65" aria-label={`Close ${title}`} onClick={() => setOpen(false)} />
       <section ref={dialogRef} tabIndex={-1} className={`relative max-h-[92dvh] w-full ${width} overflow-y-auto rounded-t-[24px] border border-white/60 bg-white shadow-[0_24px_70px_rgba(8,17,31,0.4)] sm:rounded-[24px]`}>
