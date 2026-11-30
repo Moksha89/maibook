@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SETTING_COLORS, settingBalanceSides, settingReportCsv, settingReportSvg } from "./company-setting-report";
+import { SETTING_COLORS, selfAgentIdCell, settingBalanceSides, settingReportCsv, settingReportSvg } from "./company-setting-report";
 
 describe("company settling report", () => {
   const sides = settingBalanceSides([
@@ -33,5 +33,25 @@ describe("company settling report", () => {
     const svg = settingReportSvg(report);
     for (const colour of [SETTING_COLORS.positiveRow, SETTING_COLORS.negativeRow, SETTING_COLORS.positiveTotal, SETTING_COLORS.negativeTotal]) expect(svg).toContain(colour);
     expect(svg).toContain("Date: 2026-11-30");
+  });
+
+  describe("Self company: Agent [ID] cell", () => {
+    it("current holder: plain Agent [ID]", () => {
+      expect(selfAgentIdCell("COMP", "BST77701", null)).toEqual({ text: "COMP [BST77701]", parts: [{ text: "COMP [" }, { text: "BST77701", red: false }, { text: "]" }] });
+    });
+    it("ID moved away: the old owner stays, ID red, new agent after an arrow", () => {
+      const cell = selfAgentIdCell("PV", "BST77701", { unassigned: true, newAgentNames: ["COMP"] });
+      expect(cell.text).toBe("PV [BST77701] → COMP");
+      expect(cell.parts.filter((part) => part.red).map((part) => part.text)).toEqual(["BST77701"]);
+    });
+    it("unassigned with nobody new: red ID, no arrow", () => {
+      expect(selfAgentIdCell("PV", "BST77701", { unassigned: true, newAgentNames: [] }).text).toBe("PV [BST77701]");
+    });
+    it("CSV carries the label through csvCell", () => {
+      const csv = settingReportCsv({ ...report, settlements: { columns: ["Date", "Agent [ID]"], rows: [["30th NOV 2026 10:00", "PV [BST77701] → COMP"], ["x", "=EVIL [ID]"]] } });
+      expect(csv).toContain('"Date","Agent [ID]"');
+      expect(csv).toContain('"PV [BST77701] → COMP"');
+      expect(csv).toContain('"\'=EVIL [ID]"');
+    });
   });
 });

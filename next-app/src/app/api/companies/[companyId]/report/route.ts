@@ -16,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ comp
   await requireCompanyAccess(companyId, "READ");
   const format = new URL(request.url).searchParams.get("format") ?? "pdf";
   if (!["pdf", "png", "csv"].includes(format)) return new Response("Unknown format", { status: 400 });
-  const company = await db.company.findFirst({ where: { id: companyId, deletedAt: null }, select: { name: true } });
+  const company = await db.company.findFirst({ where: { id: companyId, deletedAt: null }, select: { name: true, companyType: true } });
   if (!company) return new Response("Company not found", { status: 404 });
 
   const report = await loadCompanySettingReport(companyId, company);
