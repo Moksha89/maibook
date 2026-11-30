@@ -6,7 +6,7 @@ import { financialTransaction } from "@/lib/services/financial-transaction";
 import { calculateSettlement, decimal, effectiveAgentPercentage, payableShare, splitCreditDebit } from "@/lib/domain/finance";
 import { recalculateAgentBalances, recalculateNonAgentBalances } from "@/lib/services/ledger";
 import { identifierShareAt } from "@/lib/services/identifier-share-history";
-import { agentRateTotal, agentSettlementPostings, agentsAt, primaryAgentId } from "@/lib/services/identifier-agent-assignment";
+import { agentRateTotal, agentSettlementPostings, agentsAt, settlementPrimaryAgentId } from "@/lib/services/identifier-agent-assignment";
 
 export interface PostSettlementInput {
   companyId: string;
@@ -44,7 +44,8 @@ export async function postSettlement(input: PostSettlementInput) {
       if (!identifier) throw new Error("The selected ID is unavailable.");
       const splits = agentsAt(await tx.identifierAgentAssignment.findMany({ where: { identifierId: identifier.id } }), new Date());
       if (!splits.length) throw new Error("Link an agent to this ID before posting a settlement.");
-      const primaryId = primaryAgentId(splits)!;
+      // SubAgent IDs: the first row is the primary sub-agent; normal IDs keep the largest-% agent.
+      const primaryId = settlementPrimaryAgentId(identifier.type, splits)!;
       for (const row of splits) {
         await tx.$queryRaw`SELECT "agent_id" FROM "company_agents" WHERE "company_id" = ${input.companyId}::uuid AND "agent_id" = ${row.agentId}::uuid FOR UPDATE`;
       }
@@ -56,6 +57,7 @@ export async function postSettlement(input: PostSettlementInput) {
       if (input.uplineId && !upline) throw new Error("The selected upline is unavailable.");
       if (upline) await tx.$queryRaw`SELECT "id" FROM "uplines" WHERE "id" = ${upline.id}::uuid FOR UPDATE`;
       // SubAgent IDs keep their percentage with the sub agent; the agent is posted the remainder.
+      // With secondaries: primary P% and secondaries ΣS% all come from the total, so our share = 100 − P − ΣS (= 100 − total).
       // Use the ID % in force at post time so a later % edit cannot change this settlement.
       const shareHistory = await tx.identifierShareHistory.findMany({ where: { identifierId: identifier.id }, orderBy: { effectiveFrom: "asc" } });
       const configuredPercentage = agentRateTotal(splits) || identifierShareAt(shareHistory, new Date(), Number(identifier.percentageRate.toString()));
@@ -67,7 +69,8 @@ export async function postSettlement(input: PostSettlementInput) {
       // Payable convention (same as the agent ledger): a profit settlement stores a negative upline amount — the company owes them.
       const signedUplineShare = payableShare(amount, calculation.uplineShare);
       const signedCompanyProfit = calculation.companyProfit.mul(direction);
-      // Each agent line keeps the full settlement coins. Normal IDs use that agent's own rate; sub-agent IDs split the remainder.
+      // Each agent line keeps the full settlement coins. Normal IDs use that agent's own rate; sub-agent IDs post the
+      // primary's remainder (100 − P)% to the primary and pay each secondary its own S% out of our share.
       const postings = agentSettlementPostings(amount, identifier.type, splits);
       const cashByAgent = new Map(postings.map((row) => [row.agentId, row.cash] as const));
       const postingByAgent = new Map(postings.map((row) => [row.agentId, row] as const));

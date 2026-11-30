@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { agentAt, agentRateTotal, agentSettlementPostings, agentsAt, sameAgentSet, splitWholeAmount, validateAgentSplits } from "./identifier-agent-assignment";
+import { calculateSettlement, effectiveAgentPercentage } from "@/lib/domain/finance";
+import { agentAt, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentSplits, formatSettlementParties, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
 
 const at = (iso: string) => new Date(iso);
 
@@ -98,14 +99,26 @@ describe("agentSettlementPostings", () => {
     ]);
   });
 
-  it("splits a sub-agent remainder in proportion to each agent's rate, still showing the full settlement coins", () => {
-    expect(asNumber(agentSettlementPostings(1000000, "SUB_AGENT", [
-      { agentId: "vinayaka", splitPercentage: 80 },
-      { agentId: "other", splitPercentage: 10 },
+  it("posts a multi sub-agent settlement: primary passes its remainder to us, the secondary is paid its own % from our share", () => {
+    expect(asNumber(agentSettlementPostings(100000, "SUB_AGENT", [
+      { agentId: "primary", splitPercentage: 82 },
+      { agentId: "secondary", splitPercentage: 5 },
     ]))).toEqual([
-      { agentId: "vinayaka", coins: 1000000, rate: 0.088889, cash: 88889 },
-      { agentId: "other", coins: 1000000, rate: 0.011111, cash: 11111 },
+      { agentId: "primary", coins: 100000, rate: 0.18, cash: 18000 },
+      { agentId: "secondary", coins: -100000, rate: 0.05, cash: -5000 },
     ]);
+  });
+
+  it("uses the first row as primary regardless of size, and flips every line for a losing settlement", () => {
+    const rows = asNumber(agentSettlementPostings(-100000, "SUB_AGENT", [
+      { agentId: "small-primary", splitPercentage: 40 },
+      { agentId: "big-secondary", splitPercentage: 50 },
+    ]));
+    expect(rows).toEqual([
+      { agentId: "small-primary", coins: -100000, rate: 0.6, cash: -60000 },
+      { agentId: "big-secondary", coins: 100000, rate: 0.5, cash: 50000 },
+    ]);
+    expect(rows.reduce((sum, row) => sum + row.cash, 0)).toBe(-10000);
   });
 
   it("keeps a single sub-agent settlement on the remainder rate", () => {
@@ -114,3 +127,77 @@ describe("agentSettlementPostings", () => {
     ]);
   });
 });
+
+describe("multi sub-agent rule (primary + secondaries)", () => {
+  const n = (value: { toString(): string }) => Number(value.toString());
+  const splits = [{ agentId: "primary", splitPercentage: 82 }, { agentId: "secondary", splitPercentage: 5 }];
+
+  it("T=100000, primary 82, secondary 5: primary 82000, secondary 5000, ours 13000, upline taken from ours", () => {
+    const result = subAgentBreakdown(100000, splits, 3);
+    expect(n(result.primary.share)).toBe(82000);
+    expect(result.secondaries.map((row) => n(row.share))).toEqual([5000]);
+    expect(n(result.grossOurs)).toBe(18000);
+    expect(n(result.ours)).toBe(13000);
+    expect(n(result.upline)).toBe(3000);
+    expect(n(result.companyProfit)).toBe(10000);
+  });
+
+  it("settlement totals agree with the per-agent lines (ours = 100 − P − ΣS, profit = ours − upline)", () => {
+    const applied = effectiveAgentPercentage("SUB_AGENT", agentRateTotal(splits));
+    expect(n(applied)).toBe(13);
+    const calc = calculateSettlement(100000, applied, 3, "SUB_AGENT");
+    expect(n(calc.agentShare)).toBe(13000);
+    expect(n(calc.uplineShare)).toBe(3000);
+    expect(n(calc.companyProfit)).toBe(10000);
+    const net = agentSettlementPostings(100000, "SUB_AGENT", splits).reduce((sum, row) => sum + n(row.cash), 0);
+    expect(net).toBe(13000);
+  });
+
+  it("supports several secondaries and rejects a total above 100", () => {
+    const result = subAgentBreakdown(200000, [{ agentId: "p", splitPercentage: 70 }, { agentId: "s1", splitPercentage: 5 }, { agentId: "s2", splitPercentage: 2.5 }], 0);
+    expect(n(result.primary.share)).toBe(140000);
+    expect(result.secondaries.map((row) => n(row.share))).toEqual([10000, 5000]);
+    expect(n(result.ours)).toBe(45000);
+    expect(() => subAgentBreakdown(100000, [{ agentId: "p", splitPercentage: 82 }, { agentId: "s", splitPercentage: 20 }])).toThrow(/cannot exceed 100/);
+    expect(() => agentSettlementPostings(100000, "SUB_AGENT", [{ agentId: "p", splitPercentage: 82 }, { agentId: "s", splitPercentage: 20 }])).toThrow(/cannot exceed 100/);
+  });
+
+  it("keeps an existing single sub-agent ID exactly as before (X = sub-agent %, we get 100 − X)", () => {
+    const result = subAgentBreakdown(100000, [{ agentId: "pv", splitPercentage: 82 }], 0);
+    expect(n(result.ours)).toBe(18000);
+    expect(asRows(agentSettlementPostings(100000, "SUB_AGENT", [{ agentId: "pv", splitPercentage: 82 }]))).toEqual([{ agentId: "pv", coins: 100000, rate: 0.18, cash: 18000 }]);
+  });
+
+  it("picks the first row as primary for SubAgent IDs and keeps the largest % for normal IDs", () => {
+    const rows = [{ agentId: "a", splitPercentage: 5 }, { agentId: "b", splitPercentage: 82 }];
+    expect(settlementPrimaryAgentId("SUB_AGENT", rows)).toBe("a");
+    expect(settlementPrimaryAgentId("AGENT", rows)).toBe("b");
+    expect(settlementPrimaryAgentId("SUB_AGENT", [])).toBeNull();
+  });
+
+  it("orders assignments by position within the same set and treats a reorder as a change", () => {
+    const at = new Date("2026-11-30T00:00:00Z");
+    expect(agentsAt([
+      { effectiveFrom: at, agentId: "second", splitPercentage: 82, position: 1 },
+      { effectiveFrom: at, agentId: "first", splitPercentage: 5, position: 0 },
+    ], at)).toEqual([{ agentId: "first", splitPercentage: 5 }, { agentId: "second", splitPercentage: 82 }]);
+    const left = [{ agentId: "a", splitPercentage: 82 }, { agentId: "b", splitPercentage: 5 }];
+    expect(sameAgentList(left, [...left])).toBe(true);
+    expect(sameAgentList(left, [left[1], left[0]])).toBe(false);
+  });
+
+  it("summarises posted lines with the primary's own % and pass-on %", () => {
+    expect(formatSettlementParties("SUB_AGENT", [{ name: "P", rate: "0.18", cash: "18000" }, { name: "S", rate: "0.05", cash: "-5000" }])).toBe("P (Primary 82%, passes 18%) 18,000 · S (Secondary 5%) -5,000");
+    expect(formatSettlementParties("AGENT", [{ name: "U", rate: 0.4, cash: -200000 }, { name: "P", rate: 0.1, cash: -50000 }])).toBe("U 40% -2,00,000 · P 10% -50,000");
+  });
+
+  it("labels Primary and Secondary only for multi sub-agent IDs", () => {
+    expect(formatAgentSplits([{ name: "PV", splitPercentage: 82 }, { name: "KITTU", splitPercentage: 5 }], "SUB_AGENT")).toBe("PV 82% (Primary) · KITTU 5% (Secondary)");
+    expect(formatAgentSplits([{ name: "PV", splitPercentage: 82 }], "SUB_AGENT")).toBe("PV 82%");
+    expect(formatAgentSplits([{ name: "U", splitPercentage: 40 }, { name: "P", splitPercentage: 10 }], "AGENT")).toBe("U 40% · P 10%");
+  });
+});
+
+function asRows(rows: ReturnType<typeof agentSettlementPostings>) {
+  return rows.map((row) => ({ agentId: row.agentId, coins: Number(row.coins.toString()), rate: Number(row.rate.toString()), cash: Number(row.cash.toString()) }));
+}

@@ -1026,12 +1026,14 @@ model IdentifierShareHistory {
   @@map("identifier_share_history")
 }
 
-/// Agent assigned to an ID over a period. Posted settlements and ledger lines keep the agent snapshotted when they were posted.
+/// Agent assigned to an ID over a period (ordered by position; first = primary for SubAgent IDs). Posted settlements and ledger lines keep the agent snapshotted when they were posted.
 model IdentifierAgentAssignment {
   id              String          @id @default(uuid()) @db.Uuid
   identifierId    String          @map("identifier_id") @db.Uuid
   agentId         String          @map("agent_id") @db.Uuid
   splitPercentage Decimal         @default(100) @map("split_percentage") @db.Decimal(7, 4)
+  /// Order within one assignment set (0 = first row). For SubAgent IDs row 0 is the primary sub-agent, the rest are secondaries.
+  position        Int             @default(0)
   effectiveFrom   DateTime        @default(now()) @map("effective_from") @db.Timestamptz(6)
   effectiveTo     DateTime?       @map("effective_to") @db.Timestamptz(6)
   createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)

@@ -12,7 +12,7 @@ import type { ActionState } from "@/lib/actions/types";
 import { createSettlementAction } from "./actions";
 import { balanceColor } from "@/lib/format";
 
-interface IdentifierOption { id: string; value: string; type: string; agentName: string; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
+interface IdentifierOption { id: string; value: string; type: string; agentName: string; splits?: { name: string; percentage: number }[]; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
 interface CompanyOption { id: string; name: string; identifiers: IdentifierOption[]; uplines: { id: string; name: string; percentageRate: string }[] }
 
 const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
@@ -51,7 +51,12 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
   const uplineShare = round(uplineMag * -sign);
   const companyShare = round((isSubAgent ? agentMag - uplineMag : absolute - uplineMag - agentMag) * sign);
   const agentBalance = Number(identifier?.agentBalance ?? 0);
-  const agentEntry = isSubAgent ? agentShare : -agentShare;
+  // Multi sub-agent: the first row is the primary (P% of total, passes the rest to us); each secondary's S% of total is paid from our share.
+  const splits = identifier?.splits ?? [];
+  const multiSub = isSubAgent && splits.length > 1;
+  const primaryPassOn = multiSub ? round(amount * (100 - splits[0].percentage) / 100) : 0;
+  // agentBalance is the primary agent's balance; for multi sub-agent IDs the primary's own line is its remainder.
+  const agentEntry = multiSub ? primaryPassOn : isSubAgent ? agentShare : -agentShare;
   const balanceAfter = round(agentBalance + agentEntry);
   const now = owes(agentEntry);
   const after = owes(balanceAfter);
@@ -83,6 +88,13 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
           <Stat label="Company share" value={ready ? money(companyShare) : "-"} />
           <Stat label="Agent balance after" value={ready ? money(balanceAfter) : "-"} tone={ready ? balanceColor(balanceAfter) : undefined} />
         </div>
+        {ready && multiSub ? (
+          <div className="border-t border-[#eef1f5] bg-[#fafbfc] px-3 py-2 font-mono text-[11px]" data-testid="sub-agent-breakdown">
+            <div>Primary {splits[0].name} {splits[0].percentage}% → {money(round(absolute * splits[0].percentage / 100))} · passes us {money(round(absolute * (100 - splits[0].percentage) / 100))}</div>
+            {splits.slice(1).map((row) => <div key={row.name}>Secondary {row.name} {row.percentage}% → {money(round(absolute * row.percentage / 100))} paid from our share</div>)}
+            <div>Ours {money(agentMag)} · Upline {money(uplineMag)} · Company profit {money(round(agentMag - uplineMag))}</div>
+          </div>
+        ) : null}
         {ready ? (
           <div className="flex items-center justify-between gap-3 border-t border-[#eef1f5] px-3 py-2" style={{ background: now.background }}>
             <span className="text-[11px] font-bold" style={{ color: now.color }}>{now.text} {Math.abs(agentEntry) >= 0.5 ? money(Math.abs(agentEntry)) : ""}</span>

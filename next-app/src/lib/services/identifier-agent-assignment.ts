@@ -5,7 +5,7 @@ import { decimal, effectiveAgentPercentage, type DecimalInput } from "@/lib/doma
 type Tx = Prisma.TransactionClient;
 
 export type AgentSplit = { agentId: string; splitPercentage: number };
-export type AgentAssignmentRow = { effectiveFrom: Date; effectiveTo?: Date | null; agentId: string | null; splitPercentage?: number | string | { toString(): string } | null };
+export type AgentAssignmentRow = { effectiveFrom: Date; effectiveTo?: Date | null; agentId: string | null; splitPercentage?: number | string | { toString(): string } | null; position?: number | null };
 
 const asPercent = (value: AgentAssignmentRow["splitPercentage"]) => {
   const n = value == null || value === "" ? 100 : Number(typeof value === "object" ? value.toString() : value);
@@ -59,9 +59,79 @@ export function primaryAgentId(splits: AgentSplit[]): string | null {
   return [...splits].sort((left, right) => right.splitPercentage - left.splitPercentage)[0].agentId;
 }
 
-export function formatAgentSplits(rows: { name: string; splitPercentage: number }[]) {
+/**
+ * The agent a settlement / ID is filed under.
+ * SubAgent IDs: the first assignment row is the primary sub-agent (the rest are secondaries).
+ * Normal IDs keep the existing rule (largest percentage).
+ */
+export function settlementPrimaryAgentId(type: "AGENT" | "SUB_AGENT", splits: AgentSplit[]): string | null {
+  if (!splits.length) return null;
+  return type === "SUB_AGENT" ? splits[0].agentId : primaryAgentId(splits);
+}
+
+/** "Primary" / "Secondary" for a multi sub-agent ID row, otherwise null. */
+export function subAgentRole(type: "AGENT" | "SUB_AGENT" | undefined, index: number, count: number): "Primary" | "Secondary" | null {
+  if (type !== "SUB_AGENT" || count < 2) return null;
+  return index === 0 ? "Primary" : "Secondary";
+}
+
+export function formatAgentSplits(rows: { name: string; splitPercentage: number }[], type?: "AGENT" | "SUB_AGENT") {
   if (!rows.length) return "-";
-  return rows.map((row) => `${row.name} ${round4(row.splitPercentage)}%`).join(" · ");
+  return rows.map((row, index) => {
+    const role = subAgentRole(type, index, rows.length);
+    return `${row.name} ${round4(row.splitPercentage)}%${role ? ` (${role})` : ""}`;
+  }).join(" · ");
+}
+
+/**
+ * One-line summary of a posted settlement's agent lines (rate is the stored line rate, a fraction).
+ * Multi sub-agent: "P (Primary 82%, passes 18%) 18,000 · S (Secondary 5%) -5,000"; otherwise "NAME 40% -200,000".
+ */
+export function formatSettlementParties(type: "AGENT" | "SUB_AGENT" | undefined, lines: { name: string; rate: number | string | { toString(): string }; cash: number | string | { toString(): string } }[]) {
+  const num = (value: number | string | { toString(): string }) => Number(typeof value === "object" ? value.toString() : value);
+  const pct = (value: number) => round4(value * 100);
+  const cash = (value: number) => wholeMoney(value).toLocaleString("en-IN");
+  return lines.map((line, index) => {
+    const role = subAgentRole(type, index, lines.length);
+    const rate = num(line.rate);
+    if (role === "Primary") return `${line.name} (Primary ${round4(100 - pct(rate))}%, passes ${pct(rate)}%) ${cash(num(line.cash))}`;
+    if (role === "Secondary") return `${line.name} (Secondary ${pct(rate)}%) ${cash(num(line.cash))}`;
+    return `${line.name} ${pct(rate)}% ${cash(num(line.cash))}`;
+  }).join(" · ");
+}
+
+export type SubAgentBreakdown = {
+  /** Settlement magnitude (always positive). */
+  total: ReturnType<typeof decimal>;
+  primary: { agentId: string; percentage: number; share: ReturnType<typeof decimal> };
+  secondaries: { agentId: string; percentage: number; share: ReturnType<typeof decimal> }[];
+  /** What the primary passes to us before paying secondaries: total × (100 − P)%. */
+  grossOurs: ReturnType<typeof decimal>;
+  /** Our share after paying the secondaries: total × (100 − P − ΣS)%. */
+  ours: ReturnType<typeof decimal>;
+  upline: ReturnType<typeof decimal>;
+  /** Company profit = ours − upline. */
+  companyProfit: ReturnType<typeof decimal>;
+};
+
+/**
+ * Multi sub-agent rule. Every % is taken from the total settlement.
+ * The first row (primary) keeps P% and passes the remainder (100 − P)% to us;
+ * each secondary's S% is paid to that secondary out of our remainder; the upline % comes out of what is left.
+ */
+export function subAgentBreakdown(amount: DecimalInput, splits: AgentSplit[], uplinePercentage: DecimalInput = 0): SubAgentBreakdown {
+  if (!splits.length) throw new Error("Link an agent to this ID before posting a settlement.");
+  const checked = validateAgentSplits(splits);
+  if (!checked.ok) throw new Error(checked.message);
+  const total = decimal(amount).abs();
+  const pct = (value: DecimalInput) => total.mul(value).div(100).toDecimalPlaces(8);
+  const [first, ...rest] = splits;
+  const primary = { agentId: first.agentId, percentage: first.splitPercentage, share: pct(first.splitPercentage) };
+  const secondaries = rest.map((row) => ({ agentId: row.agentId, percentage: row.splitPercentage, share: pct(row.splitPercentage) }));
+  const grossOurs = pct(decimal(100).sub(first.splitPercentage));
+  const ours = pct(decimal(100).sub(agentRateTotal(splits)));
+  const upline = pct(uplinePercentage);
+  return { total, primary, secondaries, grossOurs, ours, upline, companyProfit: ours.sub(upline) };
 }
 
 /**
@@ -98,11 +168,12 @@ export type AgentSettlementPosting = {
 };
 
 /**
- * Ledger figures for each agent on a settlement.
- * Every row keeps the full settlement coins (sign flipped for a normal ID).
- * A normal ID posts each agent's own rate and cash = coins × own%.
- * A sub-agent ID posts the remainder (100 − total%) as cash, split in proportion to each agent's rate;
- * the stored rate is the rate actually applied to those coins so cash = coins × rate.
+ * Ledger figures for each agent on a settlement. Every row keeps the full settlement coins and cash = coins × rate.
+ * Normal ID: coins = −settlement, each agent at its own rate (the agent's share, owed by us).
+ * SubAgent ID, primary (first row) at P%: coins = +settlement, rate = (100 − P)% — the remainder the primary passes to us
+ *   (a single sub-agent ID is exactly this, unchanged).
+ * SubAgent ID, each secondary at S%: S% of the total paid to that secondary from our share, posted like an agent
+ *   share: coins = −settlement, rate = S%. Net of all lines = settlement × (100 − P − ΣS)% = our share.
  */
 export function agentSettlementPostings(amount: DecimalInput, type: "AGENT" | "SUB_AGENT", splits: AgentSplit[]): AgentSettlementPosting[] {
   if (!splits.length) throw new Error("Link an agent to this ID before posting a settlement.");
@@ -110,7 +181,6 @@ export function agentSettlementPostings(amount: DecimalInput, type: "AGENT" | "S
   if (!checked.ok) throw new Error(checked.message);
   const settlement = decimal(amount);
   const coins = type === "SUB_AGENT" ? settlement : settlement.neg();
-  const applied = effectiveAgentPercentage(type, agentRateTotal(splits));
   if (type === "AGENT") {
     return splits.map((row) => {
       const rate = decimal(row.splitPercentage).div(100).toDecimalPlaces(8);
@@ -118,13 +188,21 @@ export function agentSettlementPostings(amount: DecimalInput, type: "AGENT" | "S
       return { agentId: row.agentId, coins, rate, cash };
     });
   }
-  const totalCash = coins.mul(applied.div(100)).toDecimalPlaces(8);
-  const parts = splits.length === 1 ? [{ agentId: splits[0].agentId, amount: Number(totalCash.toString()) }] : splitWholeAmount(Number(totalCash.toString()), splits);
-  return parts.map((part) => {
-    const cash = decimal(part.amount);
-    const rate = coins.isZero() ? decimal(0) : cash.div(coins).toDecimalPlaces(8);
-    return { agentId: part.agentId, coins, rate, cash };
-  });
+  const [primary, ...secondaries] = splits;
+  const primaryRate = effectiveAgentPercentage("SUB_AGENT", primary.splitPercentage).div(100).toDecimalPlaces(8);
+  const rows: AgentSettlementPosting[] = [{ agentId: primary.agentId, coins, rate: primaryRate, cash: coins.mul(primaryRate).toDecimalPlaces(8) }];
+  const secondaryCoins = settlement.neg();
+  for (const row of secondaries) {
+    const rate = decimal(row.splitPercentage).div(100).toDecimalPlaces(8);
+    rows.push({ agentId: row.agentId, coins: secondaryCoins, rate, cash: secondaryCoins.mul(rate).toDecimalPlaces(8) });
+  }
+  return rows;
+}
+
+/** Order-sensitive comparison: for SubAgent IDs the first row is the primary, so a reorder is a real change. */
+export function sameAgentList(left: AgentSplit[], right: AgentSplit[]) {
+  if (left.length !== right.length) return false;
+  return left.every((row, index) => row.agentId === right[index].agentId && round4(row.splitPercentage) === round4(right[index].splitPercentage));
 }
 
 export function sameAgentSet(left: AgentSplit[], right: AgentSplit[]) {
@@ -133,9 +211,9 @@ export function sameAgentSet(left: AgentSplit[], right: AgentSplit[]) {
   return key(left) === key(right);
 }
 
-/** Agents assigned to an ID at a moment, with their actual %. Empty after an unassign until a new set is saved. */
+/** Agents assigned to an ID at a moment, with their actual %, in form order (first = primary). Empty after an unassign until a new set is saved. */
 export function agentsAt(history: AgentAssignmentRow[], at: Date): AgentSplit[] {
-  const rows = [...history].sort((left, right) => left.effectiveFrom.getTime() - right.effectiveFrom.getTime());
+  const rows = [...history].sort((left, right) => left.effectiveFrom.getTime() - right.effectiveFrom.getTime() || (left.position ?? 0) - (right.position ?? 0));
   const result: AgentSplit[] = [];
   for (const row of rows) {
     const start = row.effectiveFrom.getTime();
@@ -147,7 +225,7 @@ export function agentsAt(history: AgentAssignmentRow[], at: Date): AgentSplit[] 
   return result;
 }
 
-/** Primary agent (largest split) assigned at a moment. Kept for existing lookups. */
+/** Largest-split agent assigned at a moment. Kept for existing lookups. */
 export function agentAt(history: AgentAssignmentRow[], at: Date): string | null {
   return primaryAgentId(agentsAt(history, at));
 }
@@ -158,10 +236,10 @@ export async function recordIdentifierAgentSet(tx: Tx, identifierId: string, spl
   if (!checked.ok) throw new Error(checked.message);
   const open = await tx.identifierAgentAssignment.findMany({
     where: { identifierId, effectiveTo: null },
-    orderBy: { effectiveFrom: "asc" },
+    orderBy: [{ effectiveFrom: "asc" }, { position: "asc" }],
   });
   const current: AgentSplit[] = open.map((row) => ({ agentId: row.agentId, splitPercentage: asPercent(row.splitPercentage) }));
-  if (sameAgentSet(current, splits)) return { changed: false };
+  if (sameAgentList(current, splits)) return { changed: false };
   for (const row of open) {
     if (row.effectiveFrom.getTime() >= at.getTime()) {
       await tx.identifierAgentAssignment.delete({ where: { id: row.id } });
@@ -169,8 +247,8 @@ export async function recordIdentifierAgentSet(tx: Tx, identifierId: string, spl
     }
     await tx.identifierAgentAssignment.update({ where: { id: row.id }, data: { effectiveTo: at } });
   }
-  for (const row of splits) {
-    await tx.identifierAgentAssignment.create({ data: { identifierId, agentId: row.agentId, splitPercentage: row.splitPercentage, effectiveFrom: at } });
+  for (const [position, row] of splits.entries()) {
+    await tx.identifierAgentAssignment.create({ data: { identifierId, agentId: row.agentId, splitPercentage: row.splitPercentage, position, effectiveFrom: at } });
   }
   return { changed: true };
 }

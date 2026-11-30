@@ -29,14 +29,32 @@ export function splitTotal(rows: AgentSplitRow[]) {
   return { hasAgents: true, complete, total };
 }
 
-export function IdentifierAgentRows({ agents, rows, onChange }: { agents: { id: string; name: string }[]; rows: AgentSplitRow[]; onChange: (rows: AgentSplitRow[]) => void }) {
+/** Label for a row: SubAgent IDs with several rows call the first "Primary" and the rest "Secondary". */
+export function agentRowLabel(type: "AGENT" | "SUB_AGENT" | undefined, index: number, count: number) {
+  if (type !== "SUB_AGENT") return "Agent";
+  if (count < 2) return "Sub-agent";
+  return index === 0 ? "Primary" : "Secondary";
+}
+
+export function subAgentSummary(rows: AgentSplitRow[]) {
+  const filled = rows.filter((row) => row.agentId);
+  if (filled.length < 2) return null;
+  const round = (value: number) => Math.round(value * 10000) / 10000;
+  const primary = Number(filled[0].split || 0);
+  const secondaries = round(filled.slice(1).reduce((sum, row) => sum + Number(row.split || 0), 0));
+  return { primary: round(primary), secondaries, ours: round(100 - primary - secondaries) };
+}
+
+export function IdentifierAgentRows({ agents, rows, onChange, type }: { agents: { id: string; name: string }[]; rows: AgentSplitRow[]; onChange: (rows: AgentSplitRow[]) => void; type?: "AGENT" | "SUB_AGENT" }) {
   const summary = splitTotal(rows);
+  const multiSub = type === "SUB_AGENT" && rows.length > 1;
+  const sub = type === "SUB_AGENT" ? subAgentSummary(rows) : null;
   return (
     <div className="col-span-2">
       {rows.map((row, index) => (
         <div key={index} className="mb-1 flex items-end gap-1">
           <label className={`${modalLabel} min-w-0 flex-1`}>
-            {index === 0 ? "Agent" : <span className="sr-only">Agent</span>}
+            {index === 0 || multiSub ? agentRowLabel(type, index, rows.length) : <span className="sr-only">Agent</span>}
             <Select name="agentIds" className={modalField} value={row.agentId} onChange={(event) => onChange(rows.map((item, itemIndex) => itemIndex === index ? { ...item, agentId: event.target.value } : item))}>
               <option value="">None</option>
               {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
@@ -44,12 +62,12 @@ export function IdentifierAgentRows({ agents, rows, onChange }: { agents: { id: 
           </label>
           {index === 0 ? <Button type="button" iconOnly size="xs" icon={Plus} aria-label="Add agent" className="mb-0 !size-7 shrink-0" onClick={() => onChange([...rows, { agentId: "", split: "" }])} /> : <Button type="button" variant="secondary" iconOnly size="xs" icon={Minus} aria-label="Remove agent" className="mb-0 !size-7 shrink-0" onClick={() => onChange(rows.filter((_, itemIndex) => itemIndex !== index))} />}
           <label className={`${modalLabel} w-[4.75rem] shrink-0`}>
-            {index === 0 ? "%" : <span className="sr-only">%</span>}
+            {index === 0 || multiSub ? "%" : <span className="sr-only">%</span>}
             <Input name="agentSplits" icon={null} className={modalField} type="number" min="0" max="100" step="0.0001" value={row.split} onChange={(event) => onChange(rows.map((item, itemIndex) => itemIndex === index ? { ...item, split: event.target.value } : item))} />
           </label>
         </div>
       ))}
-      {summary.hasAgents ? <p className={`text-[11px] font-semibold ${summary.complete ? "text-[#16794b]" : "text-[#b42318]"}`}>{summary.total}%</p> : null}
+      {summary.hasAgents ? <p className={`text-[11px] font-semibold ${summary.complete ? "text-[#16794b]" : "text-[#b42318]"}`}>{sub ? `Primary ${sub.primary}% · Secondary ${sub.secondaries}% (paid from our share) · Ours ${sub.ours}% · Total ${summary.total}%` : `${summary.total}%`}</p> : null}
     </div>
   );
 }

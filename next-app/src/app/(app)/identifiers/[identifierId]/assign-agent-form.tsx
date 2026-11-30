@@ -29,7 +29,7 @@ function AssignAgentBody({ identifierId, type: initialType, agents, current }: {
       <input type="hidden" name="identifierId" value={identifierId} />
       <div className="grid grid-cols-1" style={{ rowGap: 8 }}>
         <label className={modalLabel}>Type<div className="mt-0.5"><SegmentedToggle name="type" label="ID type" size="xs" className="w-fit" value={type} onChange={changeType} submitOnChange={false} options={[...identifierTypeOptions]} /></div></label>
-        <IdentifierAgentRows agents={agentsForType} rows={agentRows} onChange={setAgentRows} />
+        <IdentifierAgentRows agents={agentsForType} rows={agentRows} onChange={setAgentRows} type={type} />
       </div>
       {state.message ? <p className={`mt-1.5 text-[11px] ${state.status === "error" ? "text-[#b42318]" : "text-[#16794b]"}`}>{state.message}</p> : null}
       <FormFooter className="!mt-2"><Button type="submit" size="sm" disabled={pending || !agentsOk.complete || !agentsOk.hasAgents}>{pending ? "Saving" : "Save"}</Button></FormFooter>

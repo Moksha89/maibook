@@ -11,7 +11,7 @@ import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { payableShare, signedSettlementShare as signedShare } from "@/lib/domain/finance";
 import { balanceTone, whole, dayStamp } from "@/lib/format";
-import { formatAgentSplits } from "@/lib/services/identifier-agent-assignment";
+import { formatAgentSplits, formatSettlementParties } from "@/lib/services/identifier-agent-assignment";
 import { IdentifierSettlementBar } from "./settlement-bar";
 import { AssignAgentButton, UnassignAgentButton } from "./assign-agent-form";
 
@@ -30,7 +30,7 @@ export default async function IdentifierPage({ params }: { params: Promise<{ ide
       company: { select: { id: true, name: true, uplines: { where: { deletedAt: null, status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true, percentageRate: true } } } },
       site: { select: { name: true } },
       agent: { select: { name: true } },
-      agentAssignments: { where: { effectiveTo: null }, include: { agent: { select: { id: true, name: true, type: true } } }, orderBy: [{ splitPercentage: "desc" }, { effectiveFrom: "asc" }] },
+      agentAssignments: { where: { effectiveTo: null }, include: { agent: { select: { id: true, name: true, type: true } } }, orderBy: [{ effectiveFrom: "asc" }, { position: "asc" }] },
       settlements: { where: { status: "POSTED" }, orderBy: [{ settlementDate: "desc" }, { createdAt: "desc" }], take: 500 },
     },
   });
@@ -39,10 +39,16 @@ export default async function IdentifierPage({ params }: { params: Promise<{ ide
   const canEdit = await hasPermission("identifiers.update");
   const companyAgents = identifier.companyId ? (await db.companyAgent.findMany({ where: { companyId: identifier.companyId, removedAt: null }, include: { agent: { select: { id: true, name: true } } }, orderBy: { agent: { name: "asc" } } })).map((row) => row.agent) : [];
   const currentAgents = identifier.agentAssignments.map((row) => ({ id: row.agentId, splitPercentage: Number(row.splitPercentage), name: row.agent.name }));
-  const agentLabel = formatAgentSplits(currentAgents);
+  const agentLabel = formatAgentSplits(currentAgents, identifier.type);
   const applied = identifier.type === "SUB_AGENT" ? 100 - Number(identifier.percentageRate) : Number(identifier.percentageRate);
   const info: [string, string][] = [["Company", identifier.company?.name ?? "-"], ["Agent", agentLabel], ["Site", identifier.site?.name ?? "-"], ["Type", identifier.type === "SUB_AGENT" ? "Sub-agent" : "Agent"], ["Agent %", `${applied.toFixed(2)}%`]];
   const canPost = canCreate && identifier.status === "ACTIVE" && identifier.company && currentAgents.length > 0;
+  // Per-agent ledger lines of each settlement (multi-agent IDs post one line per agent with its own rate and cash).
+  const settlementEntries = identifier.settlements.length ? await db.ledgerEntry.findMany({
+    where: { sourceEntity: "Settlement", sourceId: { in: identifier.settlements.map((settlement) => settlement.id) }, deletedAt: null },
+    select: { sourceId: true, lines: { where: { accountType: "AGENT" }, orderBy: { sequence: "asc" }, select: { rate: true, cashValue: true, agent: { select: { name: true } } } } },
+  }) : [];
+  const partiesBySettlement = new Map(settlementEntries.map((entry) => [entry.sourceId, formatSettlementParties(identifier.type, entry.lines.map((line) => ({ name: line.agent?.name ?? "-", rate: line.rate, cash: line.cashValue })))]));
 
   return <>
     <PageHeader title={identifier.value} actions={<><LinkButton href="/identifiers" iconOnly icon={ArrowLeft} aria-label="Back to IDs" title="Back to IDs" className="!size-7 [&_svg]:!size-3.5" /><StatusBadge tone={identifier.status === "ACTIVE" ? "success" : "neutral"}>{identifier.status}</StatusBadge>{canEdit && identifier.companyId ? <span className="[&_button]:!size-7 [&_button_svg]:!size-3.5"><AssignAgentButton identifierId={identifier.id} identifierValue={identifier.value} type={identifier.type} agents={companyAgents} current={currentAgents} /></span> : null}{canEdit && currentAgents.length ? <UnassignAgentButton identifierId={identifier.id} identifierValue={identifier.value} agentName={agentLabel} /> : null}</>} />
@@ -52,8 +58,8 @@ export default async function IdentifierPage({ params }: { params: Promise<{ ide
     </div>
     <section className="overflow-hidden rounded-lg border bg-white">
       <div className="border-b px-3 py-2"><h2 className="text-sm font-bold">Settlements ({identifier.settlements.length})</h2></div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-left text-xs"><thead className="bg-[#ffeebb] text-[#152235]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Remarks</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">Agent %</th><th className="px-3 py-2 text-right">Agent share</th><th className="px-3 py-2 text-right">Upline share</th><th className="px-3 py-2 text-right">Company share</th><th className="px-3 py-2">Status</th></tr></thead>
-      <tbody>{identifier.settlements.map((settlement) => <tr key={settlement.id} className={`cursor-default border-t border-white hover:brightness-95 ${settlement.status !== "POSTED" ? "bg-[#ff5722] text-black" : Number(settlement.amount) < 0 ? "bg-[#f8d7da]" : "bg-[#fff3cd]"}`}><td className="px-3 py-2">{dayStamp(settlement.settlementDate, settlement.createdAt)}</td><td className="px-3 py-2">{settlement.remarks || "-"}</td><td className="px-3 py-2 text-right font-mono font-semibold">{whole(settlement.amount)}</td><td className="px-3 py-2 text-right font-mono">{settlement.agentPercentage.toFixed(2)}%</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.agentShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(payableShare(settlement.amount, settlement.uplineShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.companyShare))}</td><td className="px-3 py-2"><StatusBadge tone={settlement.status === "POSTED" ? "success" : "danger"}>{settlement.status}</StatusBadge></td></tr>)}</tbody></table></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-left text-xs"><thead className="bg-[#ffeebb] text-[#152235]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Remarks</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">Agent %</th><th className="px-3 py-2 text-right">Agent share</th><th className="px-3 py-2">Agents (rate · cash)</th><th className="px-3 py-2 text-right">Upline share</th><th className="px-3 py-2 text-right">Company share</th><th className="px-3 py-2">Status</th></tr></thead>
+      <tbody>{identifier.settlements.map((settlement) => <tr key={settlement.id} className={`cursor-default border-t border-white hover:brightness-95 ${settlement.status !== "POSTED" ? "bg-[#ff5722] text-black" : Number(settlement.amount) < 0 ? "bg-[#f8d7da]" : "bg-[#fff3cd]"}`}><td className="px-3 py-2">{dayStamp(settlement.settlementDate, settlement.createdAt)}</td><td className="px-3 py-2">{settlement.remarks || "-"}</td><td className="px-3 py-2 text-right font-mono font-semibold">{whole(settlement.amount)}</td><td className="px-3 py-2 text-right font-mono">{settlement.agentPercentage.toFixed(2)}%</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.agentShare))}</td><td className="px-3 py-2 font-mono text-[11px]" data-testid="settlement-parties">{partiesBySettlement.get(settlement.id) || "-"}</td><td className="px-3 py-2 text-right font-mono">{whole(payableShare(settlement.amount, settlement.uplineShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.companyShare))}</td><td className="px-3 py-2"><StatusBadge tone={settlement.status === "POSTED" ? "success" : "danger"}>{settlement.status}</StatusBadge></td></tr>)}</tbody></table></div>
       {!identifier.settlements.length ? <p className="px-3 py-6 text-center text-xs text-[#647386]">No settlements yet.</p> : null}
     </section>
     {canPost && identifier.company ? <IdentifierSettlementBar companyId={identifier.company.id} identifierId={identifier.id} uplines={identifier.company.uplines.map((upline) => ({ id: upline.id, name: upline.name, percentageRate: upline.percentageRate.toString() }))} /> : null}

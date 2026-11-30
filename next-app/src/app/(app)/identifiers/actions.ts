@@ -10,7 +10,7 @@ import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions"
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizeName } from "@/lib/domain/normalization";
-import { agentRateTotal, parseAgentSplits, primaryAgentId, recordIdentifierAgentSet } from "@/lib/services/identifier-agent-assignment";
+import { agentRateTotal, parseAgentSplits, recordIdentifierAgentSet, settlementPrimaryAgentId } from "@/lib/services/identifier-agent-assignment";
 import { recordIdentifierShare } from "@/lib/services/identifier-share-history";
 import { identifierSchema } from "@/lib/validation/identifier";
 
@@ -36,7 +36,7 @@ export async function createIdentifierAction(_: ActionState, formData: FormData)
   const splitsParsed = parseAgentSplits(formData);
   if (!splitsParsed.ok) return { status: "error", message: splitsParsed.message };
   const splits = splitsParsed.splits;
-  const primaryId = primaryAgentId(splits);
+  const primaryId = settlementPrimaryAgentId(parsed.data.type, splits);
   const percentageRate = agentRateTotal(splits);
   if (companyId) await requireCompanyAccess(companyId, "FULL");
   const session = await requireSession();
@@ -77,7 +77,7 @@ export async function updateIdentifierAction(_: ActionState, formData: FormData)
   const splitsParsed = parseAgentSplits(formData);
   if (!splitsParsed.ok) return { status: "error", message: splitsParsed.message };
   const splits = splitsParsed.splits;
-  const agentId = primaryAgentId(splits);
+  const agentId = settlementPrimaryAgentId(parsed.data.type, splits);
   if (existing.companyId) await requireCompanyAccess(existing.companyId, "FULL");
   if (companyId) await requireCompanyAccess(companyId, "FULL");
   const session = await requireSession();
@@ -148,7 +148,6 @@ export async function assignIdentifierAgentAction(_: ActionState, formData: Form
     if (!legacyAgentId) return { status: "error", message: "Select an agent." };
     splits.push({ agentId: legacyAgentId, splitPercentage: 100 });
   }
-  const agentId = primaryAgentId(splits);
   const existing = await db.agentIdentifier.findFirst({ where: { id: identifierId, deletedAt: null } });
   if (!existing) return { status: "error", message: "This ID no longer exists." };
   if (!existing.companyId) return { status: "error", message: "Link a company to this ID first." };
@@ -156,6 +155,7 @@ export async function assignIdentifierAgentAction(_: ActionState, formData: Form
   const assigned = await db.companyAgent.findMany({ where: { companyId: existing.companyId, agentId: { in: splits.map((row) => row.agentId) } } });
   if (assigned.length !== splits.length || assigned.some((row) => row.removedAt)) return { status: "error", message: "Every selected agent must belong to this company." };
   const type = String(formData.get("type") || existing.type) === "SUB_AGENT" ? "SUB_AGENT" : "AGENT";
+  const agentId = settlementPrimaryAgentId(type, splits);
   const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), type);
   if (typeMismatch) return typeMismatch;
   const percentageRate = agentRateTotal(splits);
