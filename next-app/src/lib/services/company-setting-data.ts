@@ -9,7 +9,7 @@ import { settlementRemark } from "@/lib/services/settlement-remarks";
 
 const num = (value: { toString(): string }) => Number(value.toString());
 
-/** Company overall ("Setting") report data: agent, upline and partner balances split by sign, plus posted settlement rows. */
+/** Company overall ("Settling") report data: agent, upline and partner balances split by sign, plus posted settlement rows. */
 export async function loadCompanySettingReport(companyId: string, company: { name: string }): Promise<SettingReport> {
   const [agents, uplines, partners, settlements] = await Promise.all([
     db.companyAgent.findMany({ where: { companyId, removedAt: null, agent: { deletedAt: null } }, select: { currentBalance: true, agent: { select: { name: true } } } }),
@@ -35,5 +35,5 @@ export async function loadCompanySettingReport(companyId: string, company: { nam
     const agentShare = own ? own.reduce((sum, part) => sum + part.share, 0) : num(row.agentShare);
     return [dayStamp(row.settlementDate, row.createdAt), row.identifier.value, settingAmount(num(row.amount)), agentsText, settingAmount(agentShare), settingAmount(num(row.uplineShare)), commissionCell(row.commission), settingAmount(num(row.companyShare)), settlementRemark(row.remarks, row.identifier.value)];
   });
-  return { title: `${company.name} Setting Report`, date: settingDate(), sides, settlements: { columns: ["Date", "ID", "Amount", "Agents", "Agent share", "Upline", "Commission", "Company share", "Remark"], rows } };
+  return { title: `${company.name} Settling Report`, date: settingDate(), sides, settlements: { columns: ["Date", "ID", "Amount", "Agents", "Agent share", "Upline", "Commission", "Company share", "Remark"], rows } };
 }

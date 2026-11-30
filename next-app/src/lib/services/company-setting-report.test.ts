@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { SETTING_COLORS, settingBalanceSides, settingReportCsv, settingReportSvg } from "./company-setting-report";
 
-describe("company setting report", () => {
+describe("company settling report", () => {
   const sides = settingBalanceSides([
     { name: "vinayaka", balance: 1200.6 }, { name: "Arjun", balance: 500 }, { name: "Zed", balance: -300.4 },
     { name: "bala", balance: -1400 }, { name: "Nil", balance: 0.3 },
@@ -13,7 +13,7 @@ describe("company setting report", () => {
     expect(sides.leftTotal).toBe(1701);
     expect(sides.rightTotal).toBe(-1700);
   });
-  const report = { title: "VH Setting Report", date: "2026-11-30", sides, settlements: { columns: ["Date", "ID"], rows: [["30th NOV 2026 10:00", "E2E-1"]] } };
+  const report = { title: "VH Settling Report", date: "2026-11-30", sides, settlements: { columns: ["Date", "ID"], rows: [["30th NOV 2026 10:00", "E2E-1"]] } };
   it("CSV pairs both sides with totals, then settlements", () => {
     const csv = settingReportCsv(report).replace("\uFEFF", "").split("\r\n");
     expect(csv[3]).toBe("Partner Name,Total Balance,Partner Name,Total Balance");

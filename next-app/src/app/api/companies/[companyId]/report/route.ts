@@ -8,7 +8,7 @@ import { settingReportCsv } from "@/lib/services/company-setting-report";
 
 const fileSafe = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "company";
 
-/** Company overall ("Setting") report: `?format=pdf|png|csv`. */
+/** Company overall ("Settling") report: `?format=pdf|png|csv`. */
 export async function GET(request: Request, { params }: { params: Promise<{ companyId: string }> }) {
   await requirePermission("companies.read");
   const { companyId } = await params;
@@ -20,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ comp
   if (!company) return new Response("Company not found", { status: 404 });
 
   const report = await loadCompanySettingReport(companyId, company);
-  const name = fileSafe(`${company.name}-setting-report-${report.date}`);
+  const name = fileSafe(`${company.name}-settling-report-${report.date}`);
   if (format === "csv") return new Response(settingReportCsv(report), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}.csv"`, "cache-control": "private, no-store" } });
   if (format === "png") return new Response(new Uint8Array(await renderSettingPng(report)), { headers: { "content-type": "image/png", "content-disposition": `attachment; filename="${name}.png"`, "cache-control": "private, no-store" } });
   return new Response(new Uint8Array(await renderSettingPdf(report)), { headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}.pdf"`, "cache-control": "private, no-store" } });

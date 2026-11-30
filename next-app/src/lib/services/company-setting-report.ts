@@ -1,4 +1,4 @@
-/** "<Company> Setting Report": everyone's balance in a company, positives on the left, negatives on the right (sample layout). Pure helpers, no DB. */
+/** "<Company> Settling Report": everyone's balance in a company, positives on the left, negatives on the right (sample layout). Pure helpers, no DB. */
 
 export type SettingBalance = { name: string; balance: number };
 export type SettingSides = { left: SettingBalance[]; right: SettingBalance[]; leftTotal: number; rightTotal: number };
