@@ -22,21 +22,14 @@ export function EditIdentifierForm({ identifier, companies = [] }: { identifier:
     ? identifier.agents.map(agentRowFrom)
     : [emptyAgentRow()];
   const [agentRows, setAgentRows] = useState<AgentSplitRow[]>(initialRows);
-  const assignedIds = new Set((identifier.agents ?? []).map((agent) => agent.id));
   const allAgents = companies.find((option) => option.id === companyId)?.agents ?? [];
-  const agentChoices = allAgents.filter((agent) => (agent.type ?? "AGENT") === type || assignedIds.has(agent.id) && agentRows.some((row) => row.agentId === agent.id));
   const agentsOk = splitTotal(agentRows);
-  function agentsFor(nextCompany: string, nextType: "AGENT" | "SUB_AGENT") {
-    return (companies.find((option) => option.id === nextCompany)?.agents ?? []).filter((agent) => (agent.type ?? "AGENT") === nextType);
-  }
   function changeCompany(next: string) {
     setCompanyId(next);
-    setAgentRows(rowsMatchingAgents(agentRows, agentsFor(next, type)));
+    setAgentRows(rowsMatchingAgents(agentRows, companies.find((option) => option.id === next)?.agents ?? []));
   }
   function changeType(next: string) {
-    const value = next === "SUB_AGENT" ? "SUB_AGENT" : "AGENT";
-    setType(value);
-    setAgentRows(rowsMatchingAgents(agentRows, agentsFor(companyId, value)));
+    setType(next === "SUB_AGENT" ? "SUB_AGENT" : "AGENT");
   }
   return (
     <form action={action} className="text-xs">
@@ -46,7 +39,7 @@ export function EditIdentifierForm({ identifier, companies = [] }: { identifier:
         <span />
         <label className={modalLabel}>Company<Select name="companyId" className={modalField} value={companyId} onChange={(event) => changeCompany(event.target.value)}><option value="">None</option>{companies.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</Select></label>
         <label className={modalLabel}>Type<div className="mt-0.5"><SegmentedToggle name="type" label="ID type" size="xs" className="w-fit" value={type} onChange={changeType} submitOnChange={false} options={[...identifierTypeOptions]} /></div></label>
-        <IdentifierAgentRows agents={agentChoices} rows={agentRows} onChange={setAgentRows} type={type} />
+        <IdentifierAgentRows agents={allAgents} rows={agentRows} onChange={setAgentRows} type={type} />
       </div>
       {state.message ? <p className={`mt-2 text-xs ${state.status === "error" ? "text-[#b42318]" : "text-[#16794b]"}`}>{state.message}</p> : null}
       <FormFooter className="!mt-2"><Button type="submit" disabled={pending || !agentsOk.complete}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : null}{pending ? "Saving" : "Save changes"}</Button></FormFooter>

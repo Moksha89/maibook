@@ -19,14 +19,14 @@ async function currentAssignmentAgentIds(identifierId: string) {
   return rows.map((row) => row.agentId);
 }
 
-/** People already on this ID are kept even if their Agent/Sub-agent flag does not match the ID type (legacy assignments). Newly selected people are still checked. */
-async function requireAgentsMatchType(agentIds: string[], type: "AGENT" | "SUB_AGENT", alreadyAssignedIds: string[] = []) {
+/** Person type is unused: any existing person may be assigned to an Agent or Sub-agent ID. Callers still check company membership separately. */
+async function requireAgentsMatchType(agentIds: string[], _type: "AGENT" | "SUB_AGENT", alreadyAssignedIds: string[] = []) {
   const allowed = new Set(alreadyAssignedIds);
   const toCheck = agentIds.filter((id) => !allowed.has(id));
   if (!toCheck.length) return null;
-  const people = await db.agent.findMany({ where: { id: { in: toCheck }, deletedAt: null }, select: { id: true, type: true } });
-  if (people.length !== toCheck.length || people.some((person) => person.type !== type)) {
-    return { status: "error" as const, message: type === "SUB_AGENT" ? "Every selected person must be a sub-agent of this company." : "Every selected person must be an agent of this company." };
+  const people = await db.agent.findMany({ where: { id: { in: toCheck }, deletedAt: null }, select: { id: true } });
+  if (people.length !== toCheck.length) {
+    return { status: "error" as const, message: "Every selected person must belong to this company." };
   }
   return null;
 }
