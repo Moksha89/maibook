@@ -1,7 +1,7 @@
 "use client";
 
 import { clsx } from "clsx";
-import { Building2, ChartNoAxesCombined, Database, FileClock, FileText, Gauge, Globe, IdCard, KeyRound, Layers3, Menu, MessageSquareText, ReceiptIndianRupee, Settings, ShieldCheck, SplitSquareHorizontal, UserRoundCog, Users, WalletCards, X, type LucideIcon } from "lucide-react";
+import { Building2, ChartNoAxesCombined, Database, FileClock, FileText, Gauge, Globe, IdCard, KeyRound, Layers3, Menu, MessageSquareText, ReceiptIndianRupee, Settings, ShieldCheck, UserRoundCog, Users, WalletCards, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -23,7 +23,6 @@ const navigation: { href: string; label: string; icon: LucideIcon; permission: s
   { href: "/owners", label: "Owners & partners", icon: UserRoundCog, permission: "owners.read" },
   { href: "/upline-groups", label: "Upline groups", icon: Layers3, permission: "uplines.read" },
   { href: "/sites", label: "Sites", icon: Globe, permission: "uplines.read" },
-  { href: "/manual-distribution", label: "Manual distribution", icon: SplitSquareHorizontal, permission: "uplines.distribute" },
   { href: "/audit", label: "Audit logs", icon: FileClock, permission: "audit.read" },
   { href: "/settings", label: "Settings", icon: Settings, permission: "settings.read" },
   { href: "/database", label: "Database", icon: Database, permission: "database.read" },

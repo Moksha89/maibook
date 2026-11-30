@@ -167,21 +167,3 @@ export function recalculateRunningBalances(
   });
 }
 
-export function allocateManualAgentAmount(amount: DecimalInput, balances: { companyId: string; balance: DecimalInput }[]) {
-  if (!balances.length) throw new Error("The agent has no active company assignments.");
-  const signedAmount = decimal(amount).toDecimalPlaces(8);
-  if (signedAmount.isZero()) throw new Error("Amount cannot be zero.");
-  let remaining = signedAmount.abs();
-  const allocations = new Map(balances.map(({ companyId }) => [companyId, new Decimal(0)]));
-  const outstanding = balances.map((item) => ({ companyId: item.companyId, amount: decimal(item.balance).abs() })).filter((item) => item.amount.gt(0)).sort((left, right) => left.amount.comparedTo(right.amount));
-  for (const item of outstanding) { if (remaining.isZero()) break; const paid = Decimal.min(remaining, item.amount); allocations.set(item.companyId, allocations.get(item.companyId)!.add(paid)); remaining = remaining.sub(paid); }
-  if (remaining.gt(0)) {
-    const even = remaining.div(balances.length).toDecimalPlaces(8, Decimal.ROUND_DOWN);
-    balances.forEach(({ companyId }, index) => {
-      const share = index === balances.length - 1 ? remaining.sub(even.mul(balances.length - 1)) : even;
-      allocations.set(companyId, allocations.get(companyId)!.add(share));
-    });
-  }
-  const sign = signedAmount.isNegative() ? -1 : 1;
-  return balances.map(({ companyId }) => ({ companyId, amount: allocations.get(companyId)!.mul(sign) })).filter((item) => !item.amount.isZero());
-}

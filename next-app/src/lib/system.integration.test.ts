@@ -8,7 +8,6 @@ import { db } from "@/lib/db";
 import { postAgentTransfer, restoreLedgerEntry, softDeleteLedgerEntry, updateAgentTransfer } from "@/lib/services/ledger";
 import { postSettlement, reverseSettlement } from "@/lib/services/settlements";
 import { distributeCompanyProfit } from "@/lib/services/profit-distribution";
-import { distributeManualAgentAmount } from "@/lib/services/manual-distribution";
 import { loadReportTable } from "@/lib/services/report-data";
 import { createDatabaseBackup, resolveBackupPath, verifyDatabaseBackup } from "@/lib/services/backups";
 import { createLoginChallenge } from "@/lib/auth/otp";
@@ -269,10 +268,7 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
     await expect(softDeleteLedgerEntry(ledger.id, context.actorId, prefix)).rejects.toThrow(/settlement|reverse/i);
   });
 
-  it("excludes manual amounts from profit and prevents overlap and duplicate payouts", async () => {
-    const manual = { agentId: agentIds[0], amount: "900", entryDate: new Date("2026-02-15"), idempotencyKey: randomUUID(), ...context };
-    await distributeManualAgentAmount(manual);
-    expect((await distributeManualAgentAmount(manual)).duplicate).toBe(true);
+  it("prevents overlapping and duplicate profit payouts", async () => {
     const result = await distributeCompanyProfit(distribution());
     expect(result.companyProfit?.toString()).toBe("80");
     expect((await distributeCompanyProfit(distribution())).duplicate).toBe(true);
@@ -288,26 +284,6 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
     expect((await db.shareholder.findFirstOrThrow({ where: { companyId: companyIds[0] } })).currentBalance.toString()).toBe("0");
     const table = await loadReportTable("PROFIT_DISTRIBUTION", { companyId: companyIds[0], startDate: "2026-02-01", endDate: "2026-02-28" });
     expect(table.rows).toHaveLength(0);
-  });
-
-  it("preserves a one-unit manual distribution across three database balances", async () => {
-    await db.companyAgent.updateMany({ where: { agentId: agentIds[1] }, data: { openingBalance: 0, currentBalance: 0 } });
-    const key = randomUUID();
-    await distributeManualAgentAmount({ agentId: agentIds[1], amount: "1", entryDate: new Date("2026-03-01"), idempotencyKey: key, ...context });
-    const lines = await db.ledgerEntryLine.aggregate({ where: { entry: { idempotencyKey: { startsWith: key } } }, _sum: { coins: true } });
-    expect(lines._sum.coins?.toString()).toBe("1");
-  });
-
-  it("returns the original manual distribution for a repeated key and rejects a changed payload", async () => {
-    await db.companyAgent.updateMany({ where: { agentId: agentIds[1] }, data: { openingBalance: 0, currentBalance: 0 } });
-    const key = randomUUID();
-    const post = (amount: string, date: string) => distributeManualAgentAmount({ agentId: agentIds[1], amount, entryDate: new Date(date), idempotencyKey: key, ...context });
-    expect((await post("3", "2026-03-02")).duplicate).toBe(false);
-    expect((await post("3", "2026-03-02")).duplicate).toBe(true);
-    await expect(post("4", "2026-03-02")).rejects.toThrow(/different details/);
-    await expect(post("3", "2026-03-03")).rejects.toThrow(/different details/);
-    const lines = await db.ledgerEntryLine.aggregate({ where: { entry: { idempotencyKey: { startsWith: key } } }, _sum: { coins: true } });
-    expect(lines._sum.coins?.toString()).toBe("3");
   });
 
   it("downloads every report format and validates malformed identifiers", async () => {

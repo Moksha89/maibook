@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  allocateManualAgentAmount,
   allocateShareholderProfit,
   calculateCashValue,
   calculateClosingBalance,
@@ -14,17 +13,6 @@ import {
   recalculateRunningBalances,
   splitCreditDebit,
 } from "./finance";
-
-describe("manual agent distributions", () => {
-  it("pays smaller balances first and splits the remainder evenly", () => {
-    const allocations = allocateManualAgentAmount("100", [{ companyId: "a", balance: "20" }, { companyId: "b", balance: "30" }]);
-    expect(allocations.map((item) => [item.companyId, item.amount.toString()])).toEqual([["a", "45"], ["b", "55"]]);
-  });
-  it("splits the whole amount evenly when balances are zero", () => {
-    const allocations = allocateManualAgentAmount("-30", [{ companyId: "a", balance: "0" }, { companyId: "b", balance: "0" }]);
-    expect(allocations.map((item) => item.amount.toString())).toEqual(["-15", "-15"]);
-  });
-});
 
 describe("financial calculations", () => {
   it("calculates cash value without floating-point drift", () => {
