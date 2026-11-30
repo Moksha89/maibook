@@ -61,7 +61,7 @@ export async function postSettlement(input: PostSettlementInput) {
       // With secondaries: primary P% and secondaries ΣS% all come from the total, so our share = 100 − P − ΣS (= 100 − total).
       // Use the ID % in force at post time so a later % edit cannot change this settlement.
       const shareHistory = await tx.identifierShareHistory.findMany({ where: { identifierId: identifier.id }, orderBy: { effectiveFrom: "asc" } });
-      const configuredPercentage = agentRateTotal(splits) || identifierShareAt(shareHistory, new Date(), Number(identifier.percentageRate.toString()));
+      const configuredPercentage = splits.length ? agentRateTotal(splits) : identifierShareAt(shareHistory, new Date(), Number(identifier.percentageRate.toString()));
       const appliedAgentPercentage = effectiveAgentPercentage(identifier.type, String(configuredPercentage));
       // The upline share comes from the ID's site upline %; an ID without a site falls back to the chosen upline's %.
       const uplinePercentage = identifier.site ? decimal(identifier.site.uplinePercentage.toString()) : decimal(upline?.percentageRate.toString() ?? 0);
@@ -106,14 +106,17 @@ export async function postSettlement(input: PostSettlementInput) {
           createdById: input.actorId,
         },
       });
-      const lines: Prisma.LedgerEntryLineCreateWithoutEntryInput[] = splits.map((row, index) => {
+      const lines: Prisma.LedgerEntryLineCreateWithoutEntryInput[] = [];
+      for (const row of splits) {
         const posting = postingByAgent.get(row.agentId)!;
         const cash = posting.cash;
+        // A 0% share posts no agent settlement line (commission, if any, is a separate entry).
+        if (cash.isZero()) continue;
         const opening = decimal(membershipByAgent.get(row.agentId)!.currentBalance.toString());
         const closing = opening.add(cash);
         const amounts = splitCreditDebit(cash);
-        return { company: { connect: { id: input.companyId } }, accountType: "AGENT" as const, agent: { connect: { id: row.agentId } }, coins: pd(posting.coins), rate: pd(posting.rate), cashValue: pd(cash), credit: pd(amounts.credit), debit: pd(amounts.debit), openingBalance: pd(opening), closingBalance: pd(closing), sequence: index + 1 };
-      });
+        lines.push({ company: { connect: { id: input.companyId } }, accountType: "AGENT" as const, agent: { connect: { id: row.agentId } }, coins: pd(posting.coins), rate: pd(posting.rate), cashValue: pd(cash), credit: pd(amounts.credit), debit: pd(amounts.debit), openingBalance: pd(opening), closingBalance: pd(closing), sequence: lines.length + 1 });
+      }
       if (upline) lines.push({ company: { connect: { id: input.companyId } }, accountType: "UPLINE", upline: { connect: { id: upline.id } }, coins: pd(signedUplineShare), rate: 1, cashValue: pd(signedUplineShare), credit: pd(uplineAmounts.credit), debit: pd(uplineAmounts.debit), openingBalance: pd(uplineOpening), closingBalance: pd(uplineClosing), sequence: lines.length + 1 });
       lines.push({ company: { connect: { id: input.companyId } }, accountType: "COMPANY", coins: pd(signedCompanyProfit), rate: 1, cashValue: pd(signedCompanyProfit), credit: pd(companyAmounts.credit), debit: pd(companyAmounts.debit), openingBalance: pd(companyOpening), closingBalance: pd(companyClosing), sequence: lines.length + 1 });
       await tx.ledgerEntry.create({

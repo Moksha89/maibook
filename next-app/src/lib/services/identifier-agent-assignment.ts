@@ -41,8 +41,8 @@ export function validateAgentSplits(rows: AgentSplit[]): { ok: true } | { ok: fa
   if (rows.some((row) => !row.agentId)) return { ok: false, message: "Select an agent for each row." };
   if (new Set(rows.map((row) => row.agentId)).size !== rows.length) return { ok: false, message: "Each agent can only appear once." };
   for (const row of rows) {
-    if (!Number.isFinite(row.splitPercentage) || row.splitPercentage <= 0 || row.splitPercentage > 100) {
-      return { ok: false, message: "Each percentage must be greater than 0 and at most 100." };
+    if (!Number.isFinite(row.splitPercentage) || row.splitPercentage < 0 || row.splitPercentage > 100) {
+      return { ok: false, message: "Each percentage must be at least 0 and at most 100." };
     }
   }
   for (const row of rows) {
@@ -50,6 +50,9 @@ export function validateAgentSplits(rows: AgentSplit[]): { ok: true } | { ok: fa
     if (!commissionModes.includes(row.commissionMode)) return { ok: false, message: "Choose Overall or Company profit for each commission." };
     const pct = Number(row.commissionPercentage);
     if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return { ok: false, message: "Each commission % must be greater than 0 and at most 100." };
+  }
+  if (rows.some((row) => row.splitPercentage === 0 && !commissionOf(row))) {
+    return { ok: false, message: "A 0% share is allowed only when commission is on." };
   }
   const total = agentRateTotal(rows);
   if (total > 100) return { ok: false, message: `Agent percentages cannot exceed 100% (currently ${total}%).` };

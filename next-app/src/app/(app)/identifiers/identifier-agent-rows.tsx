@@ -36,7 +36,13 @@ export function splitTotal(rows: AgentSplitRow[]) {
   if (!filled.length) return { hasAgents: false, complete: true, total: 0 };
   const total = Math.round(filled.reduce((sum, row) => sum + Number(row.split || 0), 0) * 10000) / 10000;
   const cmOk = (row: AgentSplitRow) => !row.cmMode || (Number(row.cmPct) > 0 && Number(row.cmPct) <= 100);
-  const complete = filled.length === rows.length && rows.every((row) => row.agentId && Number(row.split) > 0 && cmOk(row)) && total <= 100;
+  const shareOk = (row: AgentSplitRow) => {
+    const share = Number(row.split);
+    if (!Number.isFinite(share) || share < 0 || share > 100) return false;
+    if (share > 0) return true;
+    return Boolean(row.cmMode) && Number(row.cmPct) > 0 && Number(row.cmPct) <= 100;
+  };
+  const complete = filled.length === rows.length && rows.every((row) => row.agentId && shareOk(row) && cmOk(row)) && total <= 100;
   return { hasAgents: true, complete, total };
 }
 
