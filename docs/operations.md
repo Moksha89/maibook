@@ -17,12 +17,14 @@ The product name comes from Settings → Branding (`site.branding.title`), defau
 
 ## Deploy
 
-Keep the application in the `next-app` directory. A typical production update is:
+Keep the application in the `next-app` directory. Releases live under `/sdb-disk/maibook/releases/`. A typical production update is:
 
 1. Install dependencies in `next-app`.
-2. Generate the Prisma client and apply database migrations.
+2. Generate the Prisma client and apply database migrations (`prisma migrate deploy`). Do not run `pg_dump` as part of a deploy.
 3. Build the Next.js application.
-4. Restart the web process and the background worker, pointed at the new build.
+4. Switch the `/sdb-disk/maibook/current` symlink to the new release.
+5. Update the hardcoded release path in `/etc/systemd/system/maibook-app.service` and `maibook-worker.service` (WorkingDirectory, ExecStart, and any ReadWritePaths). `systemctl daemon-reload`, then restart only `maibook-app` and `maibook-worker`. Switching the symlink alone does not change the running process, because the units do not follow `current`.
+6. Confirm the app process cwd is the new release before considering the deploy live. Do not restart the WhatsApp bridge unless it itself changed.
 
 Store environment variables outside the repository (for example in a file readable only by the app user). Do not commit database dumps, credentials, or `.env` files.
 
