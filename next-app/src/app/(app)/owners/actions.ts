@@ -10,6 +10,7 @@ import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/domain/normalization";
 import { recordOwnerShare } from "@/lib/services/owner-share-history";
+import { transferSchema, updateTransferSchema } from "@/lib/validation/owner-transfer";
 
 const optionalCompany = z.string().uuid().or(z.literal(""));
 const contact = { name: z.string().trim().min(2, "Name must be at least 2 characters.").max(120).transform((v) => v.toUpperCase()), email: z.string().trim().email("Enter a valid email address.").or(z.literal("")), phone: z.string().trim().max(30) };
@@ -20,8 +21,6 @@ const linkSchema = z.object({ ownerId: z.string().uuid(), companyId: z.string().
 const assignSchema = linkSchema.extend({ percentage: share });
 const entrySchema = z.object({ ownerId: z.string().uuid(), entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date."), entryTime: z.string().regex(/^\d{2}:\d{2}$/, "Choose a time.").optional(), direction: z.enum(["PAID", "RECEIVED"]), amount: z.coerce.number({ message: "Enter an amount." }).positive("Amount must be more than 0.").max(1_000_000_000), remarks: z.string().trim().max(500).transform((v) => v.toUpperCase()) });
 const updateEntrySchema = entrySchema.extend({ entryId: z.string().uuid() });
-const transferSchema = z.object({ fromOwnerId: z.string().uuid(), toOwnerId: z.string().uuid(), entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").optional(), entryTime: z.string().regex(/^\d{2}:\d{2}$/, "Choose a time.").optional(), amount: z.coerce.number({ message: "Enter an amount." }).positive("Amount must be more than 0.").max(1_000_000_000), remarks: z.string().trim().max(500).transform((v) => v.toUpperCase()) });
-const updateTransferSchema = transferSchema.extend({ entryId: z.string().uuid() });
 
 type OwnerAccess = { id: string; createdById: string | null; normalizedName: string; companyLinks: { companyId: string }[] };
 
@@ -258,7 +257,7 @@ export async function deleteOwnerEntryAction(_: ActionState, formData: FormData)
 
 export async function createOwnerTransferAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("owners.update");
-  const parsed = transferSchema.safeParse({ fromOwnerId: formData.get("fromOwnerId"), toOwnerId: formData.get("toOwnerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime") || undefined, amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
+  const parsed = transferSchema.safeParse({ fromOwnerId: formData.get("fromOwnerId"), toOwnerId: formData.get("toOwnerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), amount: formData.get("amount"), remarks: formData.get("remarks") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   if (parsed.data.fromOwnerId === parsed.data.toOwnerId) return { status: "error", message: "Choose two different partners." };
   const [fromOwner, toOwner] = await Promise.all([
@@ -285,7 +284,7 @@ export async function createOwnerTransferAction(_: ActionState, formData: FormDa
 
 export async function updateOwnerTransferAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("owners.update");
-  const parsed = updateTransferSchema.safeParse({ entryId: formData.get("entryId"), fromOwnerId: formData.get("fromOwnerId"), toOwnerId: formData.get("toOwnerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime") || undefined, amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
+  const parsed = updateTransferSchema.safeParse({ entryId: formData.get("entryId"), fromOwnerId: formData.get("fromOwnerId"), toOwnerId: formData.get("toOwnerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), amount: formData.get("amount"), remarks: formData.get("remarks") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   if (parsed.data.fromOwnerId === parsed.data.toOwnerId) return { status: "error", message: "Choose two different partners." };
   const existing = await db.ownerEntry.findUnique({ where: { id: parsed.data.entryId }, include: { owner: { include: { companyLinks: true } } } });

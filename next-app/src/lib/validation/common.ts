@@ -44,6 +44,12 @@ export const upperName = (label = "Name", min = 2, max = 120) =>
 /** Optional remarks, saved in CAPITALS. */
 export const upperRemarks = z.string().trim().max(500).transform((value) => value.toUpperCase()).optional();
 
+/** Optional remarks that also accept null or a blank from FormData; empty values are stored as null. */
+export const optionalUpperRemarks = z.preprocess(
+  (value) => (value == null ? "" : value),
+  z.string().trim().max(500).transform((value) => value.toUpperCase() || null),
+);
+
 export const percent = (label = "Percentage", opts: { positive?: boolean } = {}) =>
   money(label, { min: 0, max: 100, positive: opts.positive });
 
