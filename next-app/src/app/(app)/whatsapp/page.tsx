@@ -123,7 +123,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       <section className="grid min-h-[220px] place-items-center rounded-lg border bg-white p-3">{qrData ? <div className="text-center"><Image src={qrData} alt="WhatsApp login QR code" width={220} height={220} unoptimized className="mx-auto" /></div> : <div className="text-center"><p className="text-sm font-semibold text-[#31435a]">No QR code available</p></div>}</section>
     </div>
     {canSend && reportOptions.length ? <DeliveryForm reports={reportOptions} /> : null}
-    <Tabs className="mt-3 mb-3" label="WhatsApp history" minTabWidth={160} active={tab} items={[{ key: "history", label: "Delivery history", href: "/whatsapp?tab=history" }, { key: "chat", label: "Web WhatsApp", href: "/whatsapp?tab=chat" }]} />
+    <Tabs className="mt-3 mb-3" label="WhatsApp history" minTabWidth={160} active={tab} items={[{ key: "history", label: "Delivery history", href: "/whatsapp?tab=history" }, { key: "chat", label: "Web WhatsApp", href: "/whatsapp?tab=chat" }, { key: "module", label: "Module", href: "/whatsapp/module" }]} />
     {tab === "chat" ? (
       <WhatsAppChat chats={chatList} messages={chatMessages} selected={query.chat} historyAvailable={inboundStored} connected={connection?.status === "CONNECTED"} />
     ) : (

@@ -1093,3 +1093,161 @@ model Expense {
   @@index([companyId, deletedAt, expenseDate])
   @@map("expenses")
 }
+
+// ---------------------------------------------------------------------------
+// WhatsApp module (Cloud API primary, provider-agnostic). New tables only.
+// ---------------------------------------------------------------------------
+
+enum WaProvider {
+  CLOUD
+  BAILEYS
+}
+
+enum WaDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum WaMessageKind {
+  TEXT
+  TEMPLATE
+  IMAGE
+  DOCUMENT
+  AUDIO
+  VIDEO
+  STICKER
+  LOCATION
+  CONTACTS
+  INTERACTIVE
+  BUTTON
+  REACTION
+  UNKNOWN
+}
+
+enum WaMessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  RECEIVED
+}
+
+enum WaOutboxStatus {
+  PENDING
+  PROCESSING
+  DONE
+  DEAD
+}
+
+enum WaWebhookStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+  REJECTED
+}
+
+/// One WhatsApp user (wa_id = E.164 digits). lastInboundAt drives the 24h customer-service window.
+model WaContact {
+  id            String      @id @default(uuid()) @db.Uuid
+  waId          String      @unique @map("wa_id")
+  e164          String
+  profileName   String?     @map("profile_name")
+  lastInboundAt DateTime?   @map("last_inbound_at") @db.Timestamptz(6)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  messages      WaMessage[]
+
+  @@map("wa_contacts")
+}
+
+/// Every inbound and outbound message, with its latest status. wamid is Meta's message id.
+model WaMessage {
+  id             String          @id @default(uuid()) @db.Uuid
+  contactId      String          @map("contact_id") @db.Uuid
+  provider       WaProvider      @default(CLOUD)
+  direction      WaDirection
+  kind           WaMessageKind
+  status         WaMessageStatus
+  wamid          String?         @unique
+  templateName   String?         @map("template_name")
+  body           String?         @db.Text
+  payload        Json
+  errorCode      Int?            @map("error_code")
+  errorKind      String?         @map("error_kind")
+  errorMessage   String?         @map("error_message")
+  idempotencyKey String?         @unique @map("idempotency_key")
+  createdById    String?         @map("created_by_id") @db.Uuid
+  sentAt         DateTime?       @map("sent_at") @db.Timestamptz(6)
+  deliveredAt    DateTime?       @map("delivered_at") @db.Timestamptz(6)
+  readAt         DateTime?       @map("read_at") @db.Timestamptz(6)
+  failedAt       DateTime?       @map("failed_at") @db.Timestamptz(6)
+  receivedAt     DateTime?       @map("received_at") @db.Timestamptz(6)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  contact        WaContact       @relation(fields: [contactId], references: [id], onDelete: Restrict)
+  outbox         WaOutbox?
+  statuses       WaStatusEvent[]
+
+  @@index([contactId, createdAt])
+  @@index([status, createdAt])
+  @@map("wa_messages")
+}
+
+/// Outbound queue. The worker claims PENDING rows (FOR UPDATE SKIP LOCKED), sends, and retries with backoff.
+model WaOutbox {
+  id          String         @id @default(uuid()) @db.Uuid
+  messageId   String         @unique @map("message_id") @db.Uuid
+  status      WaOutboxStatus @default(PENDING)
+  attempts    Int            @default(0)
+  maxAttempts Int            @default(6) @map("max_attempts")
+  runAfter    DateTime       @default(now()) @map("run_after") @db.Timestamptz(6)
+  lockedAt    DateTime?      @map("locked_at") @db.Timestamptz(6)
+  lockedBy    String?        @map("locked_by")
+  lastError   String?        @map("last_error")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  message     WaMessage      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAfter])
+  @@map("wa_outbox")
+}
+
+/// Raw webhook deliveries, deduplicated by a SHA-256 of the body. Processed by the worker.
+model WaWebhookEvent {
+  id          String          @id @default(uuid()) @db.Uuid
+  dedupeKey   String          @unique @map("dedupe_key")
+  status      WaWebhookStatus @default(PENDING)
+  rawBody     String          @map("raw_body") @db.Text
+  attempts    Int             @default(0)
+  lockedAt    DateTime?       @map("locked_at") @db.Timestamptz(6)
+  lastError   String?         @map("last_error")
+  receivedAt  DateTime        @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt DateTime?       @map("processed_at") @db.Timestamptz(6)
+  statuses    WaStatusEvent[]
+
+  @@index([status, receivedAt])
+  @@map("wa_webhook_events")
+}
+
+/// Every status callback (sent, delivered, read, failed), kept once per wamid+status.
+model WaStatusEvent {
+  id           String          @id @default(uuid()) @db.Uuid
+  wamid        String
+  status       WaMessageStatus
+  messageId    String?         @map("message_id") @db.Uuid
+  eventId      String?         @map("event_id") @db.Uuid
+  occurredAt   DateTime        @map("occurred_at") @db.Timestamptz(6)
+  errorCode    Int?            @map("error_code")
+  errorMessage String?         @map("error_message")
+  payload      Json
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  message      WaMessage?      @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  event        WaWebhookEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@unique([wamid, status])
+  @@index([messageId])
+  @@map("wa_status_events")
+}

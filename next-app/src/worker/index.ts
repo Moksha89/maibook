@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import { db } from "../lib/db";
 import { runScheduledBackupIfDue } from "../lib/services/backups";
 import { claimJob, executeJob, settleJob } from "./jobs";
+import { whatsappTick } from "./whatsapp";
 
 const workerId = `${hostname()}:${process.pid}`;
 let stopping = false;
@@ -25,6 +26,7 @@ async function run() {
   console.log(`Maibook worker ${workerId} started`);
   while (!stopping) {
     await scheduleTick();
+    await whatsappTick(workerId);
     const job = await claimJob(workerId);
     if (!job) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
