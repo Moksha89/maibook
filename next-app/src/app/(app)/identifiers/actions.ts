@@ -12,6 +12,7 @@ import { db } from "@/lib/db";
 import { normalizeName } from "@/lib/domain/normalization";
 import { agentRateTotal, parseAgentSplits, recordIdentifierAgentSet, settlementPrimaryAgentId } from "@/lib/services/identifier-agent-assignment";
 import { recordIdentifierShare } from "@/lib/services/identifier-share-history";
+import { identifierTypeFromPeople } from "@/lib/domain/identifier-type";
 import { identifierSchema } from "@/lib/validation/identifier";
 
 async function currentAssignmentAgentIds(identifierId: string) {
@@ -20,15 +21,22 @@ async function currentAssignmentAgentIds(identifierId: string) {
 }
 
 /** People already on this ID are kept even if their Agent/Sub-agent flag does not match the ID type (legacy assignments). Newly selected people are still checked. */
-async function requireAgentsMatchType(agentIds: string[], type: "AGENT" | "SUB_AGENT", alreadyAssignedIds: string[] = []) {
+async function requireAgentsMatchType(agentIds: string[], type: "AGENT" | "SUB_AGENT", alreadyAssignedIds: string[] = [], mismatchMessage?: string) {
   const allowed = new Set(alreadyAssignedIds);
   const toCheck = agentIds.filter((id) => !allowed.has(id));
   if (!toCheck.length) return null;
   const people = await db.agent.findMany({ where: { id: { in: toCheck }, deletedAt: null }, select: { id: true, type: true } });
   if (people.length !== toCheck.length || people.some((person) => person.type !== type)) {
-    return { status: "error" as const, message: type === "SUB_AGENT" ? "Every selected person must be a sub-agent of this company." : "Every selected person must be an agent of this company." };
+    return { status: "error" as const, message: mismatchMessage ?? (type === "SUB_AGENT" ? "Every selected person must be a sub-agent of this company." : "Every selected person must be an agent of this company.") };
   }
   return null;
+}
+
+async function resolveCreateIdentifierType(submitted: "AGENT" | "SUB_AGENT" | undefined, agentIds: string[]) {
+  if (submitted) return { type: submitted, derived: false as const };
+  if (!agentIds.length) return { type: "AGENT" as const, derived: true as const };
+  const people = await db.agent.findMany({ where: { id: { in: agentIds }, deletedAt: null }, select: { id: true, type: true } });
+  return { type: identifierTypeFromPeople(people, agentIds), derived: true as const };
 }
 
 
@@ -44,7 +52,9 @@ export async function createIdentifierAction(_: ActionState, formData: FormData)
   const splitsParsed = parseAgentSplits(formData);
   if (!splitsParsed.ok) return { status: "error", message: splitsParsed.message };
   const splits = splitsParsed.splits;
-  const primaryId = settlementPrimaryAgentId(parsed.data.type, splits);
+  const resolved = await resolveCreateIdentifierType(parsed.data.type, splits.map((row) => row.agentId));
+  const type = resolved.type;
+  const primaryId = settlementPrimaryAgentId(type, splits);
   const percentageRate = agentRateTotal(splits);
   if (companyId) await requireCompanyAccess(companyId, "FULL");
   const session = await requireSession();
@@ -52,17 +62,17 @@ export async function createIdentifierAction(_: ActionState, formData: FormData)
   if (splits.length && companyId) {
     const assigned = await db.companyAgent.findMany({ where: { companyId, agentId: { in: splits.map((row) => row.agentId) } } });
     if (assigned.length !== splits.length || assigned.some((row) => row.removedAt)) return { status: "error", message: "Every selected agent must belong to this company." };
-    const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), parsed.data.type);
+    const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), type, [], resolved.derived ? "Every selected person must be the same type (agent or sub-agent)." : undefined);
     if (typeMismatch) return typeMismatch;
   }
   const normalizedValue = normalizeName(parsed.data.value);
   if (await db.agentIdentifier.findFirst({ where: { siteId: site.id, normalizedValue, deletedAt: null }, select: { id: true } })) return { status: "error", message: "This ID already exists on this site." };
   try {
     const identifier = await db.$transaction(async (tx) => {
-      const created = await tx.agentIdentifier.create({ data: { value: parsed.data.value, type: parsed.data.type, percentageRate: percentageRate, companyId, agentId: primaryId, siteId: site.id, normalizedValue } });
+      const created = await tx.agentIdentifier.create({ data: { value: parsed.data.value, type, percentageRate: percentageRate, companyId, agentId: primaryId, siteId: site.id, normalizedValue } });
       await recordIdentifierShare(tx, created.id, created.percentageRate, created.createdAt);
       if (splits.length) await recordIdentifierAgentSet(tx, created.id, splits, created.createdAt);
-      await tx.auditLog.create({ data: { actorId: session.userId, companyId, action: "identifier.create", entityType: "AgentIdentifier", entityId: created.id, requestId: randomUUID(), newValues: { value: parsed.data.value, type: parsed.data.type, percentageRate: percentageRate, agents: splits } } });
+      await tx.auditLog.create({ data: { actorId: session.userId, companyId, action: "identifier.create", entityType: "AgentIdentifier", entityId: created.id, requestId: randomUUID(), newValues: { value: parsed.data.value, type, percentageRate: percentageRate, agents: splits } } });
       return created;
     });
     revalidatePath("/", "layout");
@@ -73,7 +83,7 @@ export async function createIdentifierAction(_: ActionState, formData: FormData)
   }
 }
 
-const updateIdentifierSchema = identifierSchema.extend({ identifierId: z.string().uuid() });
+const updateIdentifierSchema = identifierSchema.extend({ identifierId: z.string().uuid(), type: z.enum(["AGENT", "SUB_AGENT"]) });
 
 export async function updateIdentifierAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("identifiers.update");
