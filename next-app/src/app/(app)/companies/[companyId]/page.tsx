@@ -24,6 +24,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
 import { QuickEntryBar } from "../../ledger/quick-entry-bar";
 import { EntryRow } from "../../ledger/entry-row";
+import { ledgerCounterpartyName } from "@/lib/ledger/counterparty-name";
 import { whole, balanceTone, dayStamp } from "@/lib/format";
 import { pageRows } from "@/lib/paging";
 
@@ -72,7 +73,7 @@ export default async function CompanyWorkspacePage({ params, searchParams }: { p
   const entries = await db.ledgerEntryLine.findMany({ where: { companyId, ...(selectedAgent ? { agentId: selectedAgent } : {}), entry: { deletedAt: showDeleted ? { not: null } : null } }, include: { agent: { select: { name: true } }, entry: { select: { entryDate: true, createdAt: true, remarks: true, entryType: true, deletedAt: true, lines: { select: { id: true, agentId: true, agent: { select: { name: true } } }, orderBy: { sequence: "asc" } } } } }, orderBy: [{ entry: { entryDate: "desc" } }, { createdAt: "desc" }] });
   const pagedEntries = pageRows(entries, query.page);
   const modifiedEntryIds = new Set((entries.length ? await db.auditLog.findMany({ where: { entityType: "LedgerEntry", action: { in: ["ledger.transfer.update", "ledger.manual.update"] }, entityId: { in: [...new Set(entries.map((line) => line.entryId))] } }, select: { entityId: true } }) : []).map((log) => log.entityId));
-  const counterpartyOf = (line: (typeof entries)[number]) => [...new Set(line.entry.lines.filter((other) => other.id !== line.id && other.agentId !== line.agentId).map((other) => other.agent?.name || "Company"))].join(", ") || line.agent?.name || "Company";
+  const counterpartyOf = (line: (typeof entries)[number]) => ledgerCounterpartyName(line, line.entry.lines, line.entry.entryType);
   const canPostEntries = tab === "entries" && company.status === "ACTIVE" && (await hasPermission("ledger.create")) && (await requireCompanyAccess(companyId, "FULL").then(() => true, () => false));
   const remarkRows = canPostEntries ? await db.ledgerEntry.findMany({ where: { companyId, deletedAt: null, remarks: { not: null } }, select: { remarks: true }, orderBy: { createdAt: "desc" }, take: 1000 }) : [];
   const sessionForCompanies = canPostEntries ? await requireSession() : null;

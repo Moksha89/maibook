@@ -5,6 +5,7 @@ import { csvCell } from "@/lib/csv";
 import { db } from "@/lib/db";
 import { renderPdf, renderPng } from "@/lib/services/report-render";
 import { whole, dayStamp } from "@/lib/format";
+import { ledgerCounterpartyName } from "@/lib/ledger/counterparty-name";
 
 function fileSafe(value: string) { return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "ledger"; }
 
@@ -33,7 +34,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ comp
     const label = (line: { agent: { name: string } | null; upline: { name: string } | null }) => line.agent?.name ?? line.upline?.name ?? "Company";
     const fmt = (value: { toString(): string }) => Number(value.toString()).toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
     const rows = lines.map((line) => {
-      const counterparty = agentId ? [...new Set((byEntry.get(line.entryId) ?? []).filter((other) => other.id !== line.id && other.agentId !== line.agentId).map(label))].join(", ") : "";
+      const counterparty = agentId ? ledgerCounterpartyName(line, byEntry.get(line.entryId) ?? [], line.entry.entryType) : "";
       return [dayStamp(line.entry.entryDate, line.entry.createdAt), counterparty || label(line), line.entry.remarks ?? "", fmt(line.coins), fmt(line.rate), fmt(line.credit), fmt(line.debit), fmt(line.closingBalance)];
     });
     const balance = agentId ? (await db.companyAgent.findFirst({ where: { companyId, agentId }, select: { currentBalance: true } }))?.currentBalance : (await db.companyAgent.aggregate({ where: { companyId, removedAt: null }, _sum: { currentBalance: true } }))._sum.currentBalance;

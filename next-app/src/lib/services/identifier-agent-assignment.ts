@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
+import { decimal, effectiveAgentPercentage, type DecimalInput } from "@/lib/domain/finance";
+
 type Tx = Prisma.TransactionClient;
 
 export type AgentSplit = { agentId: string; splitPercentage: number };
@@ -85,6 +87,44 @@ export function splitWholeAmount(total: number, splits: AgentSplit[]): { agentId
     largest.amount += diff;
   }
   return parts.map(({ agentId, amount }) => ({ agentId, amount }));
+}
+
+
+export type AgentSettlementPosting = {
+  agentId: string;
+  coins: ReturnType<typeof decimal>;
+  rate: ReturnType<typeof decimal>;
+  cash: ReturnType<typeof decimal>;
+};
+
+/**
+ * Ledger figures for each agent on a settlement.
+ * Every row keeps the full settlement coins (sign flipped for a normal ID).
+ * A normal ID posts each agent's own rate and cash = coins × own%.
+ * A sub-agent ID posts the remainder (100 − total%) as cash, split in proportion to each agent's rate;
+ * the stored rate is the rate actually applied to those coins so cash = coins × rate.
+ */
+export function agentSettlementPostings(amount: DecimalInput, type: "AGENT" | "SUB_AGENT", splits: AgentSplit[]): AgentSettlementPosting[] {
+  if (!splits.length) throw new Error("Link an agent to this ID before posting a settlement.");
+  const checked = validateAgentSplits(splits);
+  if (!checked.ok) throw new Error(checked.message);
+  const settlement = decimal(amount);
+  const coins = type === "SUB_AGENT" ? settlement : settlement.neg();
+  const applied = effectiveAgentPercentage(type, agentRateTotal(splits));
+  if (type === "AGENT") {
+    return splits.map((row) => {
+      const rate = decimal(row.splitPercentage).div(100).toDecimalPlaces(8);
+      const cash = coins.mul(rate).toDecimalPlaces(8);
+      return { agentId: row.agentId, coins, rate, cash };
+    });
+  }
+  const totalCash = coins.mul(applied.div(100)).toDecimalPlaces(8);
+  const parts = splits.length === 1 ? [{ agentId: splits[0].agentId, amount: Number(totalCash.toString()) }] : splitWholeAmount(Number(totalCash.toString()), splits);
+  return parts.map((part) => {
+    const cash = decimal(part.amount);
+    const rate = coins.isZero() ? decimal(0) : cash.div(coins).toDecimalPlaces(8);
+    return { agentId: part.agentId, coins, rate, cash };
+  });
 }
 
 export function sameAgentSet(left: AgentSplit[], right: AgentSplit[]) {

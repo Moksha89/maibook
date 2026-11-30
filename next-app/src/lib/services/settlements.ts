@@ -6,7 +6,7 @@ import { financialTransaction } from "@/lib/services/financial-transaction";
 import { calculateSettlement, decimal, effectiveAgentPercentage, payableShare, splitCreditDebit } from "@/lib/domain/finance";
 import { recalculateAgentBalances, recalculateNonAgentBalances } from "@/lib/services/ledger";
 import { identifierShareAt } from "@/lib/services/identifier-share-history";
-import { agentRateTotal, agentsAt, primaryAgentId, splitWholeAmount } from "@/lib/services/identifier-agent-assignment";
+import { agentRateTotal, agentSettlementPostings, agentsAt, primaryAgentId } from "@/lib/services/identifier-agent-assignment";
 
 export interface PostSettlementInput {
   companyId: string;
@@ -67,13 +67,10 @@ export async function postSettlement(input: PostSettlementInput) {
       // Payable convention (same as the agent ledger): a profit settlement stores a negative upline amount — the company owes them.
       const signedUplineShare = payableShare(amount, calculation.uplineShare);
       const signedCompanyProfit = calculation.companyProfit.mul(direction);
-      // Agent ledger line: coins are the settlement amount, the rate is the applied agent %. Regular IDs flip the sign (a positive settlement gives the agent a negative balance: company owes agent);
-      // SubAgent IDs keep it (a positive settlement gives a positive balance: agent owes company).
-      const agentCoins = identifier.type === "SUB_AGENT" ? amount : amount.neg();
-      const agentRate = appliedAgentPercentage.div(100);
-      const agentCash = agentCoins.mul(agentRate).toDecimalPlaces(8);
-      const cashByAgent = new Map(splits.length === 1 ? [[splits[0].agentId, agentCash] as const] : splitWholeAmount(Number(agentCash.toString()), splits).map((part) => [part.agentId, decimal(part.amount)] as const));
-      const coinsByAgent = new Map(splits.length === 1 ? [[splits[0].agentId, agentCoins] as const] : splitWholeAmount(Number(agentCoins.toString()), splits).map((part) => [part.agentId, decimal(part.amount)] as const));
+      // Each agent line keeps the full settlement coins. Normal IDs use that agent's own rate; sub-agent IDs split the remainder.
+      const postings = agentSettlementPostings(amount, identifier.type, splits);
+      const cashByAgent = new Map(postings.map((row) => [row.agentId, row.cash] as const));
+      const postingByAgent = new Map(postings.map((row) => [row.agentId, row] as const));
       const companyAggregation = await tx.ledgerEntryLine.aggregate({ where: { companyId: input.companyId, accountType: "COMPANY", entry: { deletedAt: null } }, _sum: { cashValue: true } });
       const companyOpening = decimal(companyAggregation._sum.cashValue?.toString() ?? 0);
       const companyClosing = companyOpening.add(signedCompanyProfit);
@@ -101,12 +98,12 @@ export async function postSettlement(input: PostSettlementInput) {
         },
       });
       const lines: Prisma.LedgerEntryLineCreateWithoutEntryInput[] = splits.map((row, index) => {
-        const cash = cashByAgent.get(row.agentId)!;
-        const coins = coinsByAgent.get(row.agentId)!;
+        const posting = postingByAgent.get(row.agentId)!;
+        const cash = posting.cash;
         const opening = decimal(membershipByAgent.get(row.agentId)!.currentBalance.toString());
         const closing = opening.add(cash);
         const amounts = splitCreditDebit(cash);
-        return { company: { connect: { id: input.companyId } }, accountType: "AGENT" as const, agent: { connect: { id: row.agentId } }, coins: pd(coins), rate: pd(agentRate), cashValue: pd(cash), credit: pd(amounts.credit), debit: pd(amounts.debit), openingBalance: pd(opening), closingBalance: pd(closing), sequence: index + 1 };
+        return { company: { connect: { id: input.companyId } }, accountType: "AGENT" as const, agent: { connect: { id: row.agentId } }, coins: pd(posting.coins), rate: pd(posting.rate), cashValue: pd(cash), credit: pd(amounts.credit), debit: pd(amounts.debit), openingBalance: pd(opening), closingBalance: pd(closing), sequence: index + 1 };
       });
       if (upline) lines.push({ company: { connect: { id: input.companyId } }, accountType: "UPLINE", upline: { connect: { id: upline.id } }, coins: pd(signedUplineShare), rate: 1, cashValue: pd(signedUplineShare), credit: pd(uplineAmounts.credit), debit: pd(uplineAmounts.debit), openingBalance: pd(uplineOpening), closingBalance: pd(uplineClosing), sequence: lines.length + 1 });
       lines.push({ company: { connect: { id: input.companyId } }, accountType: "COMPANY", coins: pd(signedCompanyProfit), rate: 1, cashValue: pd(signedCompanyProfit), credit: pd(companyAmounts.credit), debit: pd(companyAmounts.debit), openingBalance: pd(companyOpening), closingBalance: pd(companyClosing), sequence: lines.length + 1 });
