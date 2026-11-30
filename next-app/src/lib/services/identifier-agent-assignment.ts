@@ -83,21 +83,27 @@ export function formatAgentSplits(rows: { name: string; splitPercentage: number 
   }).join(" · ");
 }
 
+export type SettlementAgentShare = { name: string; percent: number; share: number };
+
 /**
- * One-line summary of a posted settlement's agent lines (rate is the stored line rate, a fraction).
- * Multi sub-agent: "P (Primary 82%, passes 18%) 18,000 · S (Secondary 5%) -5,000"; otherwise "NAME 40% -200,000".
+ * Each agent's own % of the total and own share for a posted multi sub-agent settlement, from its ledger lines
+ * (line rate is a fraction). Primary (first line) stores the remainder it passes to us, so its own % = 100 − rate%;
+ * secondaries store their own %. Share = settlement × own% (signed like the other settlement shares).
+ * Returns null for anything else (normal IDs and single-agent settlements keep their existing columns).
  */
-export function formatSettlementParties(type: "AGENT" | "SUB_AGENT" | undefined, lines: { name: string; rate: number | string | { toString(): string }; cash: number | string | { toString(): string } }[]) {
-  const num = (value: number | string | { toString(): string }) => Number(typeof value === "object" ? value.toString() : value);
-  const pct = (value: number) => round4(value * 100);
-  const cash = (value: number) => wholeMoney(value).toLocaleString("en-IN");
+export function multiSubAgentShares(type: "AGENT" | "SUB_AGENT" | undefined, amount: DecimalInput, lines: { name: string; rate: number | string | { toString(): string } }[]): SettlementAgentShare[] | null {
+  if (type !== "SUB_AGENT" || lines.length < 2) return null;
+  const settlement = decimal(amount);
   return lines.map((line, index) => {
-    const role = subAgentRole(type, index, lines.length);
-    const rate = num(line.rate);
-    if (role === "Primary") return `${line.name} (Primary ${round4(100 - pct(rate))}%, passes ${pct(rate)}%) ${cash(num(line.cash))}`;
-    if (role === "Secondary") return `${line.name} (Secondary ${pct(rate)}%) ${cash(num(line.cash))}`;
-    return `${line.name} ${pct(rate)}% ${cash(num(line.cash))}`;
-  }).join(" · ");
+    const ratePct = decimal(typeof line.rate === "object" ? line.rate.toString() : line.rate).mul(100);
+    const percent = index === 0 ? decimal(100).sub(ratePct) : ratePct;
+    return { name: line.name, percent: round4(Number(percent.toString())), share: Number(settlement.mul(percent).div(100).toDecimalPlaces(8).toString()) };
+  });
+}
+
+/** "NAME 82% · NAME 5%" — no Primary/Secondary labels (those stay on the ID forms and settlement form preview). */
+export function formatAgentShareNames(parts: SettlementAgentShare[]) {
+  return parts.map((part) => `${part.name} ${part.percent}%`).join(" · ");
 }
 
 export type SubAgentBreakdown = {

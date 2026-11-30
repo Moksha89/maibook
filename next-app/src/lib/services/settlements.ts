@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 
 import { financialTransaction } from "@/lib/services/financial-transaction";
 import { calculateSettlement, decimal, effectiveAgentPercentage, payableShare, splitCreditDebit } from "@/lib/domain/finance";
+import { settlementRemark } from "@/lib/services/settlement-remarks";
 import { recalculateAgentBalances, recalculateNonAgentBalances } from "@/lib/services/ledger";
 import { identifierShareAt } from "@/lib/services/identifier-share-history";
 import { agentRateTotal, agentSettlementPostings, agentsAt, settlementPrimaryAgentId } from "@/lib/services/identifier-agent-assignment";
@@ -115,7 +116,7 @@ export async function postSettlement(input: PostSettlementInput) {
           companyId: input.companyId,
           entryType: "SETTLEMENT",
           entryDate: input.settlementDate,
-          remarks: input.remarks || `Settlement ${identifier.value}`,
+          remarks: settlementRemark(input.remarks, identifier.value),
           sourceEntity: "Settlement",
           sourceId: settlement.id,
           idempotencyKey: `settlement:${input.idempotencyKey}`,
@@ -126,7 +127,7 @@ export async function postSettlement(input: PostSettlementInput) {
         },
       });
       if (upline) {
-        await tx.uplineEntry.create({ data: { companyId: input.companyId, uplineId: upline.id, settlementId: settlement.id, source: "SETTLEMENT", entryDate: input.settlementDate, amount: pd(signedUplineShare), remarks: input.remarks || `Settlement ${identifier.value}`, createdById: input.actorId } });
+        await tx.uplineEntry.create({ data: { companyId: input.companyId, uplineId: upline.id, settlementId: settlement.id, source: "SETTLEMENT", entryDate: input.settlementDate, amount: pd(signedUplineShare), remarks: settlementRemark(input.remarks, identifier.value), createdById: input.actorId } });
         await tx.upline.update({ where: { id: upline.id }, data: { currentBalance: pd(uplineClosing) } });
       }
       await Promise.all([

@@ -11,6 +11,7 @@ import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions"
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { postSettlement, reverseSettlement } from "@/lib/services/settlements";
+import { settlementRemark } from "@/lib/services/settlement-remarks";
 import { settlementSchema } from "@/lib/validation/settlement";
 
 export async function createSettlementAction(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -46,4 +47,27 @@ export async function reverseSettlementAction(formData: FormData) {
   const session = await requireSession();
   await reverseSettlement(settlementId, session.userId, randomUUID(), reason);
   revalidatePath("/settlements"); revalidatePath("/identifiers"); revalidatePath("/agents"); revalidatePath("/ledger");
+}
+
+/** Set or clear a posted settlement's custom remark. A custom remark replaces "Settlement <ID>"; clearing it restores that default. */
+export async function updateSettlementRemarkAction(formData: FormData): Promise<ActionState> {
+  await requirePermission("settlements.create");
+  const settlementId = String(formData.get("settlementId") || "");
+  if (!z.string().uuid().safeParse(settlementId).success) return { status: "error", message: "This settlement no longer exists." };
+  const parsed = z.string().trim().max(500).safeParse(String(formData.get("remarks") ?? ""));
+  if (!parsed.success) return { status: "error", message: "Remarks can be at most 500 characters." };
+  const custom = parsed.data.toUpperCase() || null;
+  const settlement = await db.settlement.findUnique({ where: { id: settlementId }, select: { id: true, companyId: true, remarks: true, identifier: { select: { value: true } } } });
+  if (!settlement) return { status: "error", message: "This settlement no longer exists." };
+  await requireCompanyAccess(settlement.companyId, "FULL");
+  const session = await requireSession();
+  const remark = settlementRemark(custom, settlement.identifier.value);
+  await db.$transaction([
+    db.settlement.update({ where: { id: settlement.id }, data: { remarks: custom } }),
+    db.ledgerEntry.updateMany({ where: { sourceEntity: "Settlement", sourceId: settlement.id }, data: { remarks: remark } }),
+    db.uplineEntry.updateMany({ where: { settlementId: settlement.id }, data: { remarks: remark } }),
+    db.auditLog.create({ data: { actorId: session.userId, companyId: settlement.companyId, action: "settlement.remark", entityType: "Settlement", entityId: settlement.id, requestId: randomUUID(), oldValues: { remarks: settlement.remarks }, newValues: { remarks: custom } } }),
+  ]);
+  revalidatePath("/settlements"); revalidatePath("/identifiers"); revalidatePath("/agents"); revalidatePath("/ledger"); revalidatePath("/companies"); revalidatePath("/sites");
+  return { status: "success", message: custom ? "Remark saved." : "Remark cleared." };
 }

@@ -3,20 +3,24 @@
 import { useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-import { Check } from "lucide-react";
+import { Check, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { ActionState } from "@/lib/actions/types";
 import { createSettlementAction } from "./actions";
 
 export interface SheetRow { id: string; value: string;
-  type: string; companyId: string; companyName: string; agentName: string; siteName: string; appliedPercent: number }
+  type: string; companyId: string; companyName: string; agentName: string; siteName: string; appliedPercent: number;
+  /** Multi sub-agent IDs: each sub-agent's own % of the total (first = primary). */
+  parts?: { name: string; percent: number }[] }
 
 const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
 
 function Row({ row }: { row: SheetRow }) {
   const router = useRouter();
   const [amountText, setAmountText] = useState("");
+  const [remarkOpen, setRemarkOpen] = useState(false);
+  const [remark, setRemark] = useState("");
   const [pending, startTransition] = useTransition();
   const amount = Number(amountText);
   const valid = amountText.trim() !== "" && Number.isFinite(amount) && amount !== 0;
@@ -31,14 +35,17 @@ function Row({ row }: { row: SheetRow }) {
     data.set("amount", String(amount));
     data.set("settlementDate", new Date().toLocaleDateString("en-CA"));
     data.set("idempotencyKey", crypto.randomUUID());
+    // A custom remark replaces the default "Settlement <ID>"; left empty, the default is used.
+    if (remark.trim()) data.set("remarks", remark.trim());
     startTransition(async () => {
       const result: ActionState = await createSettlementAction({} as ActionState, data);
-      if (result.status === "success") { toast(`${row.value}: ${result.message ?? "Settlement posted."}`); setAmountText(""); router.refresh(); }
+      if (result.status === "success") { toast(`${row.value}: ${result.message ?? "Settlement posted."}`); setAmountText(""); setRemark(""); setRemarkOpen(false); router.refresh(); }
       else toast(result.message ?? "The settlement could not be posted.", "error");
     });
   }
 
   return (
+    <>
     <tr className="border-t hover:bg-[#fafbfc]">
       <td className="px-3 py-1.5 font-mono font-semibold">{row.value}</td>
       <td className="px-3 py-1.5">{row.type === "SUB_AGENT" ? "Sub Agent" : "Agent"}</td>
@@ -46,16 +53,20 @@ function Row({ row }: { row: SheetRow }) {
       <td className="px-3 py-1.5">{row.companyName}</td>
       <td className="px-3 py-1.5">{row.agentName}</td>
       <td className="px-3 py-1.5 text-right font-mono">
+        {row.parts ? row.parts.map((part) => <div key={part.name}><span className="text-[#647386]">{part.percent.toFixed(2)}%</span>{valid ? <span className="ml-2 font-semibold text-[#10233f]">{money(Math.round(amount * part.percent) / 100 || 0)}</span> : null}</div>) : <>
         <span className="text-[#647386]">{row.appliedPercent.toFixed(2)}%</span>
-        {share !== null ? <span className="ml-2 font-semibold text-[#10233f]">{money(share)}</span> : null}
+        {share !== null ? <span className="ml-2 font-semibold text-[#10233f]">{money(share)}</span> : null}</>}
       </td>
       <td className="px-3 py-1.5">
         <form onSubmit={submit} className="flex items-center justify-end gap-1.5">
           <input type="number" step="0.01" inputMode="decimal" aria-label={`Settlement amount for ${row.value}`} value={amountText} onChange={(event) => setAmountText(event.target.value)} disabled={pending} className="h-7 w-32 rounded-full border border-[#d5dbe6] bg-white px-3 text-right font-mono text-xs outline-none focus:border-[#3b5fd4]" />
+          <Button type="button" size="xs" iconOnly icon={MessageSquare} variant="secondary" aria-label={`Remark for ${row.value}`} aria-expanded={remarkOpen} title="Remark" onClick={() => setRemarkOpen(!remarkOpen)} className={`!size-6 [&_svg]:!size-3 ${remark.trim() ? "!text-[#8a6012]" : ""}`} />
           <Button type="submit" size="xs" iconOnly icon={Check} loading={pending} aria-label={`Post settlement for ${row.value}`} title="Post settlement" disabled={!valid || pending} className="!size-6 !bg-[#ffc107] !text-[#111] !ring-0 hover:!brightness-110 [&_svg]:!size-3" />
         </form>
       </td>
     </tr>
+    {remarkOpen ? <tr className="bg-white"><td colSpan={7} className="px-3 py-1.5"><input aria-label={`Remark for ${row.value}`} placeholder={`Settlement ${row.value}`} value={remark} maxLength={500} onChange={(event) => setRemark(event.target.value.toUpperCase())} disabled={pending} className="h-7 w-full max-w-md rounded-full border border-[#d5dbe6] bg-white px-3 text-xs outline-none focus:border-[#3b5fd4]" /></td></tr> : null}
+    </>
   );
 }
 

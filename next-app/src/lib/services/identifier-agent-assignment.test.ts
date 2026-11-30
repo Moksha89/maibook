@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { calculateSettlement, effectiveAgentPercentage } from "@/lib/domain/finance";
-import { agentAt, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentSplits, formatSettlementParties, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
+import { agentAt, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentShareNames, formatAgentSplits, multiSubAgentShares, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
 
 const at = (iso: string) => new Date(iso);
 
@@ -186,9 +186,13 @@ describe("multi sub-agent rule (primary + secondaries)", () => {
     expect(sameAgentList(left, [left[1], left[0]])).toBe(false);
   });
 
-  it("summarises posted lines with the primary's own % and pass-on %", () => {
-    expect(formatSettlementParties("SUB_AGENT", [{ name: "P", rate: "0.18", cash: "18000" }, { name: "S", rate: "0.05", cash: "-5000" }])).toBe("P (Primary 82%, passes 18%) 18,000 · S (Secondary 5%) -5,000");
-    expect(formatSettlementParties("AGENT", [{ name: "U", rate: 0.4, cash: -200000 }, { name: "P", rate: 0.1, cash: -50000 }])).toBe("U 40% -2,00,000 · P 10% -50,000");
+  it("shows each sub-agent's own % of the total and own share for a posted multi sub-agent settlement", () => {
+    const parts = multiSubAgentShares("SUB_AGENT", 100000, [{ name: "P", rate: "0.18" }, { name: "S", rate: "0.05" }]);
+    expect(parts).toEqual([{ name: "P", percent: 82, share: 82000 }, { name: "S", percent: 5, share: 5000 }]);
+    expect(formatAgentShareNames(parts!)).toBe("P 82% · S 5%");
+    expect(multiSubAgentShares("SUB_AGENT", -100000, [{ name: "P", rate: 0.18 }, { name: "S", rate: 0.05 }])!.map((part) => part.share)).toEqual([-82000, -5000]);
+    expect(multiSubAgentShares("SUB_AGENT", 100000, [{ name: "P", rate: 0.18 }])).toBeNull();
+    expect(multiSubAgentShares("AGENT", 100000, [{ name: "U", rate: 0.4 }, { name: "P", rate: 0.1 }])).toBeNull();
   });
 
   it("labels Primary and Secondary only for multi sub-agent IDs", () => {

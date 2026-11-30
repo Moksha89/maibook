@@ -7,7 +7,8 @@ import { whole } from "@/lib/format";
 import { singleCompanyPnl } from "@/lib/services/expenses";
 import { partnerSharesForEvents } from "@/lib/services/partner-pnl";
 import { chooseOwner } from "@/lib/services/owner-shareholder-link";
-import { formatSettlementParties } from "@/lib/services/identifier-agent-assignment";
+import { formatAgentShareNames, multiSubAgentShares } from "@/lib/services/identifier-agent-assignment";
+import { settlementAgentLines } from "@/lib/services/settlement-agent-lines";
 
 export interface ReportParameters { companyId: string; agentId?: string; startDate: string; endDate: string }
 export interface ReportTable { title: string; subtitle: string; columns: string[]; rows: string[][] }
@@ -23,15 +24,10 @@ export async function loadReportTable(type: ReportType, parameters: ReportParame
   const subtitle = `${company.name} · ${fmtDate(startDate)} to ${fmtDate(endDate)}`;
   if (type === "SETTLEMENT") {
     const records = await db.settlement.findMany({ where: { companyId: parameters.companyId, status: "POSTED", settlementDate: { gte: startDate, lte: endDate } }, include: { identifier: { select: { value: true, type: true } }, agent: { select: { name: true } } }, orderBy: [{ settlementDate: "asc" }, { createdAt: "asc" }] });
-    // Multi-agent settlements list every agent line (own rate and cash); a SubAgent ID marks the primary and secondaries.
-    const entries = records.length ? await db.ledgerEntry.findMany({ where: { sourceEntity: "Settlement", sourceId: { in: records.map((record) => record.id) }, deletedAt: null }, select: { sourceId: true, lines: { where: { accountType: "AGENT" }, orderBy: { sequence: "asc" }, select: { rate: true, cashValue: true, agent: { select: { name: true } } } } } }) : [];
-    const linesBySettlement = new Map(entries.map((entry) => [entry.sourceId, entry.lines]));
-    const agentLabel = (record: (typeof records)[number]) => {
-      const lines = linesBySettlement.get(record.id) ?? [];
-      if (lines.length < 2) return record.agent.name;
-      return formatSettlementParties(record.identifier.type, lines.map((line) => ({ name: line.agent?.name ?? "-", rate: line.rate, cash: line.cashValue })));
-    };
-    return { title: "Settlement Report", subtitle, columns: ["Date", "ID", "Agent", "Amount", "Agent %", "Agent Share", "Upline Share", "Company Share", "Status"], rows: records.map((record) => [fmtDate(record.settlementDate), record.identifier.value, agentLabel(record), whole(record.amount), record.agentPercentage.toFixed(2), whole(signedSettlementShare(record.amount, record.agentShare)), whole(payableShare(record.amount, record.uplineShare)), whole(signedSettlementShare(record.amount, record.companyShare)), record.status]) };
+    // Multi sub-agent settlements list each sub-agent with its own % of the total and own share.
+    const agentLines = await settlementAgentLines(records.map((record) => record.id));
+    const partsFor = (record: (typeof records)[number]) => multiSubAgentShares(record.identifier.type, record.amount.toString(), agentLines.get(record.id) ?? []);
+    return { title: "Settlement Report", subtitle, columns: ["Date", "ID", "Agent", "Amount", "Agent %", "Agent Share", "Upline Share", "Company Share", "Status"], rows: records.map((record) => [fmtDate(record.settlementDate), record.identifier.value, partsFor(record) ? formatAgentShareNames(partsFor(record)!) : record.agent.name, whole(record.amount), partsFor(record) ? partsFor(record)!.map((part) => part.percent.toFixed(2)).join(" · ") : record.agentPercentage.toFixed(2), partsFor(record) ? partsFor(record)!.map((part) => whole(part.share)).join(" · ") : whole(signedSettlementShare(record.amount, record.agentShare)), whole(payableShare(record.amount, record.uplineShare)), whole(signedSettlementShare(record.amount, record.companyShare)), record.status]) };
   }
   if (type === "UPLINE") {
     const records = await db.uplineEntry.findMany({ where: { companyId: parameters.companyId, deletedAt: null, entryDate: { gte: startDate, lte: endDate } }, include: { upline: { select: { name: true } } }, orderBy: [{ entryDate: "asc" }, { createdAt: "asc" }] });

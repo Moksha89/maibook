@@ -12,7 +12,9 @@ import { accessibleCompanyIds, requirePermission, siteAccessWhere } from "@/lib/
 import { db } from "@/lib/db";
 import { payableShare, signedSettlementShare as signedShare } from "@/lib/domain/finance";
 import { balanceTone, dayStamp, stamp, whole } from "@/lib/format";
-import { formatAgentSplits } from "@/lib/services/identifier-agent-assignment";
+import { formatAgentSplits, multiSubAgentShares } from "@/lib/services/identifier-agent-assignment";
+import { settlementAgentLines } from "@/lib/services/settlement-agent-lines";
+import { settlementRemark } from "@/lib/services/settlement-remarks";
 
 export const metadata: Metadata = { title: "Site" };
 
@@ -44,10 +46,12 @@ export default async function SitePage({ params, searchParams }: { params: Promi
   const identifierIds = identifiers.map((identifier) => identifier.id);
   const settlements = identifierIds.length ? await db.settlement.findMany({
     where: { identifierId: { in: identifierIds } },
-    include: { identifier: { select: { id: true, value: true } }, company: { select: { name: true } }, agent: { select: { name: true } } },
+    include: { identifier: { select: { id: true, value: true, type: true } }, company: { select: { name: true } }, agent: { select: { name: true } } },
     orderBy: [{ settlementDate: "desc" }, { createdAt: "desc" }],
     take: 500,
   }) : [];
+  const agentLines = await settlementAgentLines(settlements.map((settlement) => settlement.id));
+  const partsFor = (settlement: (typeof settlements)[number]) => multiSubAgentShares(settlement.identifier.type, settlement.amount.toString(), agentLines.get(settlement.id) ?? []);
   const settlementIds = settlements.map((settlement) => settlement.id);
   const ledgerEntries = settlementIds.length ? await db.ledgerEntry.findMany({
     where: { sourceEntity: "Settlement", sourceId: { in: settlementIds } },
@@ -79,7 +83,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left text-xs">
               <thead className="bg-[#ffeebb] text-[#152235]"><tr><th className="px-3 py-2">ID</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">Agent</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Balance</th></tr></thead>
-              <tbody>{identifiers.map((identifier) => <tr key={identifier.id} className="border-t"><td className="whitespace-nowrap px-3 py-2 font-mono font-semibold"><Link prefetch={false} href={`/identifiers/${identifier.id}`} className="text-[#8a6012] hover:underline">{identifier.value}</Link></td><td className="px-3 py-2">{identifier.company?.name ?? "-"}</td><td className="px-3 py-2">{formatAgentSplits(identifier.agentAssignments.map((row) => ({ name: row.agent.name, splitPercentage: Number(row.splitPercentage) })), identifier.type)}</td><td className="px-3 py-2">{identifier.type === "SUB_AGENT" ? "Sub Agent" : "Agent"}</td><td className="px-3 py-2"><StatusBadge tone={identifier.status === "ACTIVE" ? "success" : "neutral"}>{identifier.status}</StatusBadge></td><td className={`px-3 py-2 text-right font-mono font-semibold ${balanceTone(identifier.currentBalance)}`}>{whole(identifier.currentBalance)}</td></tr>)}</tbody>
+              <tbody>{identifiers.map((identifier) => <tr key={identifier.id} className="border-t"><td className="whitespace-nowrap px-3 py-2 font-mono font-semibold"><Link prefetch={false} href={`/identifiers/${identifier.id}`} className="text-[#8a6012] hover:underline">{identifier.value}</Link></td><td className="px-3 py-2">{identifier.company?.name ?? "-"}</td><td className="px-3 py-2">{formatAgentSplits(identifier.agentAssignments.map((row) => ({ name: row.agent.name, splitPercentage: Number(row.splitPercentage) })))}</td><td className="px-3 py-2">{identifier.type === "SUB_AGENT" ? "Sub Agent" : "Agent"}</td><td className="px-3 py-2"><StatusBadge tone={identifier.status === "ACTIVE" ? "success" : "neutral"}>{identifier.status}</StatusBadge></td><td className={`px-3 py-2 text-right font-mono font-semibold ${balanceTone(identifier.currentBalance)}`}>{whole(identifier.currentBalance)}</td></tr>)}</tbody>
             </table>
           </div>
           {!identifiers.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No IDs yet.</p> : null}
@@ -103,7 +107,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-left text-xs">
               <thead className="bg-[#ffeebb] text-[#152235]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">ID</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">Agent</th><th className="px-3 py-2">Remarks</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">Agent share</th><th className="px-3 py-2 text-right">Upline share</th><th className="px-3 py-2 text-right">Company share</th><th className="px-3 py-2">Status</th></tr></thead>
-              <tbody>{settlements.map((settlement) => <tr key={settlement.id} className={`cursor-default border-t border-white hover:brightness-95 ${settlement.status !== "POSTED" ? "bg-[#ff5722] text-black" : Number(settlement.amount) < 0 ? "bg-[#f8d7da]" : "bg-[#fff3cd]"}`}><td className="whitespace-nowrap px-3 py-2">{dayStamp(settlement.settlementDate, settlement.createdAt)}</td><td className="whitespace-nowrap px-3 py-2 font-mono font-semibold"><Link prefetch={false} href={`/identifiers/${settlement.identifier.id}`} className="text-[#8a6012] hover:underline">{settlement.identifier.value}</Link></td><td className="px-3 py-2">{settlement.company.name}</td><td className="px-3 py-2">{settlement.agent.name}</td><td className="px-3 py-2">{settlement.remarks || "-"}</td><td className="px-3 py-2 text-right font-mono font-semibold">{whole(settlement.amount)}</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.agentShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(payableShare(settlement.amount, settlement.uplineShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.companyShare))}</td><td className="px-3 py-2"><StatusBadge tone={settlement.status === "POSTED" ? "success" : "danger"}>{settlement.status}</StatusBadge></td></tr>)}</tbody>
+              <tbody>{settlements.map((settlement) => <tr key={settlement.id} className={`cursor-default border-t border-white hover:brightness-95 ${settlement.status !== "POSTED" ? "bg-[#ff5722] text-black" : Number(settlement.amount) < 0 ? "bg-[#f8d7da]" : "bg-[#fff3cd]"}`}><td className="whitespace-nowrap px-3 py-2">{dayStamp(settlement.settlementDate, settlement.createdAt)}</td><td className="whitespace-nowrap px-3 py-2 font-mono font-semibold"><Link prefetch={false} href={`/identifiers/${settlement.identifier.id}`} className="text-[#8a6012] hover:underline">{settlement.identifier.value}</Link></td><td className="px-3 py-2">{settlement.company.name}</td><td className="px-3 py-2">{partsFor(settlement) ? partsFor(settlement)!.map((part) => <div key={part.name}>{part.name} {part.percent}%</div>) : settlement.agent.name}</td><td className="px-3 py-2">{settlementRemark(settlement.remarks, settlement.identifier.value)}</td><td className="px-3 py-2 text-right font-mono font-semibold">{whole(settlement.amount)}</td><td className="px-3 py-2 text-right font-mono">{partsFor(settlement) ? partsFor(settlement)!.map((part) => <div key={part.name}>{whole(part.share)}</div>) : whole(signedShare(settlement.amount, settlement.agentShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(payableShare(settlement.amount, settlement.uplineShare))}</td><td className="px-3 py-2 text-right font-mono">{whole(signedShare(settlement.amount, settlement.companyShare))}</td><td className="px-3 py-2"><StatusBadge tone={settlement.status === "POSTED" ? "success" : "danger"}>{settlement.status}</StatusBadge></td></tr>)}</tbody>
             </table>
           </div>
           {!settlements.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No transactions yet.</p> : null}
