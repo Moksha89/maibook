@@ -1,5 +1,7 @@
 /** "<Company> Settling Report": everyone's balance in a company, positives on the left, negatives on the right (sample layout). Pure helpers, no DB. */
 
+import { csvCell } from "@/lib/csv";
+
 export type SettingBalance = { name: string; balance: number };
 export type SettingSides = { left: SettingBalance[]; right: SettingBalance[]; leftTotal: number; rightTotal: number };
 export type SettingReport = { title: string; date: string; sides: SettingSides; settlements: { columns: string[]; rows: string[][] } };
@@ -36,8 +38,6 @@ export const settingAmount = (value: number) => String(wholeNumber(value));
 export function settingDate(at = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
-
-const csvCell = (value: string) => /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 
 /** CSV: the same two-sided columns, totals, then the settlement rows. */
 export function settingReportCsv(report: SettingReport) {

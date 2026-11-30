@@ -16,10 +16,18 @@ describe("company settling report", () => {
   const report = { title: "VH Settling Report", date: "2026-11-30", sides, settlements: { columns: ["Date", "ID"], rows: [["30th NOV 2026 10:00", "E2E-1"]] } };
   it("CSV pairs both sides with totals, then settlements", () => {
     const csv = settingReportCsv(report).replace("\uFEFF", "").split("\r\n");
-    expect(csv[3]).toBe("Partner Name,Total Balance,Partner Name,Total Balance");
-    expect(csv[4]).toBe("Arjun,500,bala,-1400");
-    expect(csv[6]).toBe("Total,1701,Total,-1700");
-    expect(csv.at(-1)).toBe("30th NOV 2026 10:00,E2E-1");
+    expect(csv[3]).toBe('"Partner Name","Total Balance","Partner Name","Total Balance"');
+    expect(csv[4]).toBe('"Arjun","500","bala","-1400"');
+    expect(csv[6]).toBe('"Total","1701","Total","-1700"');
+    expect(csv.at(-1)).toBe('"30th NOV 2026 10:00","E2E-1"');
+  });
+
+  it("CSV neutralises spreadsheet formulas in names", () => {
+    const csv = settingReportCsv({ ...report, sides: { ...report.sides, left: [{ name: "=HYPERLINK(\"x\")", balance: 1 }, { name: "+1+2", balance: 2 }, { name: "@SUM(A1)", balance: 3 }, { name: "-2+3", balance: 4 }] } });
+    expect(csv).toContain('"\'=HYPERLINK(""x"")"');
+    expect(csv).toContain('"\'+1+2"');
+    expect(csv).toContain('"\'@SUM(A1)"');
+    expect(csv).toContain('"\'-2+3"');
   });
   it("PNG/SVG uses the sample row colours and the violet / light-red totals", () => {
     const svg = settingReportSvg(report);
