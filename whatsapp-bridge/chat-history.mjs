@@ -6,7 +6,7 @@ const stores = new Map();
 const lastHistoryFetch = new Map();
 
 export function storeFor(sessionKey) {
-  if (!stores.has(sessionKey)) stores.set(sessionKey, { chats: new Map(), messages: new Map(), contacts: new Map() });
+  if (!stores.has(sessionKey)) stores.set(sessionKey, { chats: new Map(), messages: new Map(), contacts: new Map(), lidToPn: new Map() });
   return stores.get(sessionKey);
 }
 
@@ -18,16 +18,35 @@ export function isGroupJid(jid) {
   return String(jid || "").endsWith("@g.us");
 }
 
+export function isLidJid(jid) {
+  return String(jid || "").endsWith("@lid");
+}
+
+/** Phone-number jid for a LID chat when WhatsApp has told us the mapping (history sync, contacts, message keys). */
+export function phoneJidFor(store, jid) {
+  if (!isLidJid(jid)) return null;
+  return store.lidToPn.get(`${digitsOfJid(jid)}@lid`) || null;
+}
+
+export function rememberLidMapping(store, lid, pn) {
+  if (!lid || !pn || !isLidJid(lid) || !String(pn).endsWith("@s.whatsapp.net")) return;
+  const cleanLid = `${digitsOfJid(lid)}@lid`;
+  const cleanPn = `${digitsOfJid(pn)}@s.whatsapp.net`;
+  store.lidToPn.set(cleanLid, cleanPn);
+}
+
 export function chatName(store, jid, fallback) {
   const chat = store.chats.get(jid);
   const contact = store.contacts.get(jid);
-  return (chat?.name || contact?.name || fallback || "").trim() || null;
+  const phone = phoneJidFor(store, jid);
+  const viaPhone = phone ? (store.chats.get(phone)?.name || store.contacts.get(phone)?.name) : null;
+  return (chat?.name || contact?.name || viaPhone || fallback || "").trim() || null;
 }
 
 /** Pull a displayable body and media type from a Baileys message object. */
 export function extractContent(message) {
   const raw = message?.message || message || {};
-  const inner = raw.ephemeralMessage?.message || raw.viewOnceMessage?.message || raw.viewOnceMessageV2?.message || raw.documentWithCaptionMessage?.message || raw;
+  const inner = raw.ephemeralMessage?.message || raw.viewOnceMessage?.message || raw.viewOnceMessageV2?.message || raw.viewOnceMessageV2Extension?.message || raw.documentWithCaptionMessage?.message || raw.editedMessage?.message || raw.protocolMessage?.editedMessage || raw.associatedChildMessage?.message || raw;
   if (inner.conversation) return { text: inner.conversation, type: "TEXT" };
   if (inner.extendedTextMessage?.text) return { text: inner.extendedTextMessage.text, type: "TEXT" };
   if (inner.imageMessage) return { text: inner.imageMessage.caption || "", type: "IMAGE", filename: inner.imageMessage.fileName };
@@ -42,13 +61,32 @@ export function extractContent(message) {
   }
   if (inner.contactMessage) return { text: inner.contactMessage.displayName || "", type: "CONTACT" };
   if (inner.contactsArrayMessage) return { text: inner.contactsArrayMessage.displayName || "Contacts", type: "CONTACT" };
+  if (inner.ptvMessage) return { text: inner.ptvMessage.caption || "", type: "VIDEO" };
+  if (inner.lottieStickerMessage) return { text: "", type: "STICKER" };
+  const poll = inner.pollCreationMessage || inner.pollCreationMessageV2 || inner.pollCreationMessageV3 || inner.pollCreationMessageV5;
+  if (poll) return { text: `📊 ${poll.name || "Poll"}`, type: "TEXT" };
+  const template = inner.templateMessage?.hydratedTemplate || inner.templateMessage?.hydratedFourRowTemplate || inner.templateMessage?.fourRowTemplate;
+  if (template) return { text: template.hydratedContentText || template.content?.namespace || template.hydratedTitleText || "", type: "TEXT" };
+  if (inner.buttonsMessage) return { text: inner.buttonsMessage.contentText || inner.buttonsMessage.text || "", type: "TEXT" };
+  if (inner.interactiveMessage) return { text: inner.interactiveMessage.body?.text || inner.interactiveMessage.header?.title || "", type: "TEXT" };
+  if (inner.listMessage) return { text: inner.listMessage.description || inner.listMessage.title || "", type: "TEXT" };
+  if (inner.buttonsResponseMessage) return { text: inner.buttonsResponseMessage.selectedDisplayText || "", type: "TEXT" };
+  if (inner.templateButtonReplyMessage) return { text: inner.templateButtonReplyMessage.selectedDisplayText || "", type: "TEXT" };
+  if (inner.listResponseMessage) return { text: inner.listResponseMessage.title || "", type: "TEXT" };
+  if (inner.interactiveResponseMessage) return { text: inner.interactiveResponseMessage.body?.text || "", type: "TEXT" };
+  if (inner.eventMessage) return { text: `📅 ${inner.eventMessage.name || "Event"}`, type: "TEXT" };
+  if (inner.groupInviteMessage) return { text: `Group invite: ${inner.groupInviteMessage.groupName || ""}`.trim(), type: "TEXT" };
+  if (inner.orderMessage) return { text: inner.orderMessage.message || "Order", type: "TEXT" };
+  if (inner.productMessage) return { text: inner.productMessage.product?.title || "Product", type: "TEXT" };
   return null;
 }
 
 export function shouldSkipMessage(message) {
   const raw = message?.message || {};
   if (raw.protocolMessage && !raw.conversation && !raw.extendedTextMessage && !raw.imageMessage && !raw.documentMessage) return true;
-  if (raw.reactionMessage || raw.senderKeyDistributionMessage || raw.pollUpdateMessage) return true;
+  if (raw.reactionMessage || raw.encReactionMessage || raw.pollUpdateMessage || raw.keepInChatMessage || raw.pinInChatMessage || raw.albumMessage) return true;
+  if (raw.senderKeyDistributionMessage && !extractContent(message)) return true;
+  if (raw.messageContextInfo && Object.keys(raw).length === 1) return true;
   if (message?.messageStubType && !message?.message) return true;
   return false;
 }
@@ -63,12 +101,15 @@ export function normalizedFromWaMessage(store, message, extra = {}) {
   const content = extractContent(message) || (extra.body != null ? { text: extra.body, type: extra.mediaType || "TEXT", filename: extra.mediaFilename } : { text: "", type: "UNKNOWN" });
   const timestamp = message.messageTimestamp ?? extra.timestamp ?? Date.now();
   const tsMs = typeof timestamp === "number" && timestamp < 10_000_000_000 ? timestamp * 1000 : Number(timestamp);
-  const pushName = message.pushName || extra.pushName || null;
+  if (key.remoteJidAlt) rememberLidMapping(store, jid, key.remoteJidAlt);
+  const pushName = fromMe ? null : (message.pushName || extra.pushName || null);
   const name = chatName(store, jid, pushName);
   return {
     providerMessageId: id,
     chatJid: jid,
-    contactName: name,
+    phoneJid: phoneJidFor(store, jid),
+    participant: isGroupJid(jid) ? (key.participantAlt || key.participant || null) : null,
+    contactName: isGroupJid(jid) ? chatName(store, jid, null) : name,
     isGroup: isGroupJid(jid),
     fromMe,
     direction: fromMe ? "OUT" : "IN",
@@ -102,21 +143,30 @@ function rememberMessage(store, record, raw) {
   return merged;
 }
 
-function rememberContact(store, contact) {
+export function rememberContact(store, contact) {
   const jid = contact.id || contact.jid;
   if (!jid) return;
   const name = (contact.name || contact.notify || contact.verifiedName || contact.verifiedBizName || "").trim();
-  const previous = store.contacts.get(jid) || { jid };
-  store.contacts.set(jid, { ...previous, name: name || previous.name });
-  const chat = store.chats.get(jid);
-  if (chat && name && !chat.name) chat.name = name;
+  const lid = isLidJid(jid) ? jid : contact.lid;
+  const pn = String(jid).endsWith("@s.whatsapp.net") ? jid : contact.phoneNumber;
+  if (lid && pn) rememberLidMapping(store, lid, pn);
+  for (const key of new Set([jid, lid, pn].filter(Boolean))) {
+    const previous = store.contacts.get(key) || { jid: key };
+    // A saved address-book name (name) wins over the profile push name (notify).
+    const keep = previous.saved && !contact.name;
+    store.contacts.set(key, { ...previous, name: keep ? previous.name : (name || previous.name), saved: previous.saved || Boolean(contact.name) });
+    const chat = store.chats.get(key);
+    if (chat && name && !chat.name) chat.name = name;
+  }
 }
 
 function rememberChat(store, chat) {
   const jid = chat.id || chat.jid;
   if (!jid || jid === "status@broadcast") return;
   const previous = store.chats.get(jid) || { jid, isGroup: isGroupJid(jid), unreadCount: 0 };
-  const name = (chat.name || chat.subject || previous.name || "").trim() || previous.name;
+  if (isLidJid(jid) && chat.pnJid) rememberLidMapping(store, jid, chat.pnJid);
+  if (!isLidJid(jid) && chat.lidJid) rememberLidMapping(store, chat.lidJid, jid);
+  const name = (chat.name || chat.subject || chat.displayName || previous.name || "").trim() || previous.name;
   const lastTs = Number(chat.conversationTimestamp || 0);
   store.chats.set(jid, {
     ...previous,
@@ -140,6 +190,7 @@ export function listChats(sessionKey) {
     const last = messages[messages.length - 1];
     return {
       jid: chat.jid,
+      phoneJid: phoneJidFor(store, chat.jid),
       name: chatName(store, chat.jid, chat.name),
       isGroup: Boolean(chat.isGroup),
       lastMessageAt: last?.timestamp || chat.lastMessageAt || null,
@@ -180,6 +231,15 @@ function payloadOf(record) {
 
 export function attachChatHandlers(sock, sessionKey, notify) {
   const store = storeFor(sessionKey);
+  // Chat names and LID→phone links, debounced and sent in pages the app webhook accepts.
+  let chatsTimer;
+  const notifyChats = () => {
+    clearTimeout(chatsTimer);
+    chatsTimer = setTimeout(() => {
+      const all = listChats(sessionKey).map(({ jid, phoneJid, name, isGroup, unreadCount }) => ({ jid, phoneJid, name, isGroup, unreadCount }));
+      for (let i = 0; i < all.length; i += 200) notify(sessionKey, { event: "chats", chats: all.slice(i, i + 200) });
+    }, 1500);
+  };
   const flush = [];
   let timer;
   const queue = (record) => {
@@ -194,20 +254,26 @@ export function attachChatHandlers(sock, sessionKey, notify) {
 
   sock.ev.on("contacts.upsert", (contacts) => {
     for (const contact of contacts || []) rememberContact(store, contact);
+    notifyChats();
   });
   sock.ev.on("contacts.update", (contacts) => {
     for (const contact of contacts || []) rememberContact(store, contact);
+    notifyChats();
   });
   sock.ev.on("chats.upsert", (chats) => {
     for (const chat of chats || []) rememberChat(store, chat);
-    notify(sessionKey, { event: "chats", chats: listChats(sessionKey) });
+    notifyChats();
   });
   sock.ev.on("chats.update", (chats) => {
     for (const chat of chats || []) rememberChat(store, chat);
   });
   sock.ev.on("chats.set", ({ chats } = {}) => {
     for (const chat of chats || []) rememberChat(store, chat);
-    notify(sessionKey, { event: "chats", chats: listChats(sessionKey) });
+    notifyChats();
+  });
+  sock.ev.on("lid-mapping.update", (mapping) => {
+    for (const item of Array.isArray(mapping) ? mapping : [mapping]) rememberLidMapping(store, item?.lid, item?.pn);
+    notifyChats();
   });
   sock.ev.on("messages.upsert", ({ messages, type }) => {
     for (const message of messages || []) {
@@ -215,7 +281,8 @@ export function attachChatHandlers(sock, sessionKey, notify) {
       if (record && type !== "prepend") queue(record);
     }
   });
-  sock.ev.on("messaging-history.set", ({ messages, chats, contacts }) => {
+  sock.ev.on("messaging-history.set", ({ messages, chats, contacts, lidPnMappings }) => {
+    for (const item of lidPnMappings || []) rememberLidMapping(store, item?.lid, item?.pn);
     for (const contact of contacts || []) rememberContact(store, contact);
     for (const chat of chats || []) rememberChat(store, chat);
     const batch = [];
@@ -226,7 +293,7 @@ export function attachChatHandlers(sock, sessionKey, notify) {
     for (let i = 0; i < batch.length; i += 100) {
       notify(sessionKey, { event: "chat_messages", messages: batch.slice(i, i + 100), source: "history" });
     }
-    if (chats?.length) notify(sessionKey, { event: "chats", chats: listChats(sessionKey) });
+    if (chats?.length || contacts?.length || lidPnMappings?.length) notifyChats();
   });
   sock.ev.on("messages.update", (updates) => {
     for (const { key, update } of updates || []) {

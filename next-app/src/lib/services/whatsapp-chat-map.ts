@@ -12,6 +12,8 @@ export type ChatMessageInput = {
   ack?: WhatsAppChatAck | string | null;
   timestamp: string | number | Date;
   pushName?: string | null;
+  phoneJid?: string | null;
+  participant?: string | null;
 };
 
 export const MEDIA_TYPES = ["TEXT", "IMAGE", "VIDEO", "AUDIO", "DOCUMENT", "STICKER", "LOCATION", "CONTACT", "UNKNOWN"] as const;
@@ -80,10 +82,48 @@ export function mergeByProviderId<T extends { providerMessageId: string }>(exist
   return [...map.values()];
 }
 
+export function isLidJid(jid: string) {
+  return String(jid || "").endsWith("@lid");
+}
+
+/** "+91 98765 43210", "+971 50 123 4567", otherwise "+<digits>" in groups of three or four. */
+export function formatPhone(digitsOrJid: string) {
+  const digits = digitsOfJid(digitsOrJid).replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("91") && digits.length === 12) return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
+  if (digits.startsWith("971") && digits.length === 12) return `+971 ${digits.slice(3, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
+  if (digits.startsWith("1") && digits.length === 11) return `+1 ${digits.slice(1, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+  if (digits.startsWith("44") && digits.length === 12) return `+44 ${digits.slice(2, 6)} ${digits.slice(6)}`;
+  const cc = digits.length > 10 ? digits.slice(0, digits.length - 10) : "";
+  const rest = cc ? digits.slice(cc.length) : digits;
+  return `+${cc ? `${cc} ` : ""}${rest.replace(/(\d{3})(?=\d{4})/g, "$1 ")}`.trim();
+}
+
+/** A name worth showing: not empty and not just a phone number. */
+export function realName(value?: string | null) {
+  const text = (value || "").trim();
+  return text && !/^[+\d\s().-]+$/.test(text) ? text : null;
+}
+
+/** One conversation per person: a LID chat with a known phone number joins that phone chat. */
+export function conversationKey(chat: { jid: string; phoneJid?: string | null }) {
+  return isLidJid(chat.jid) && chat.phoneJid ? chat.phoneJid : chat.jid;
+}
+
+/** Name order: saved contact or group subject, then the push name they use, then the formatted number. */
+export function resolveChatName(input: { key: string; isGroup: boolean; names: (string | null | undefined)[]; pushName?: string | null }) {
+  for (const name of input.names) { const real = realName(name); if (real) return real; }
+  if (input.isGroup) return "Group";
+  const push = realName(input.pushName);
+  if (push) return push;
+  if (isLidJid(input.key)) return "Unknown contact";
+  return formatPhone(input.key) || input.key;
+}
+
 export function displayName(chat: { name?: string | null; jid: string; isGroup?: boolean }) {
   if (chat.name?.trim()) return chat.name.trim();
   if (chat.isGroup) return "Group";
-  const digits = digitsOfJid(chat.jid);
-  return digits ? `+${digits}` : chat.jid;
+  if (isLidJid(chat.jid)) return "Unknown contact";
+  return formatPhone(chat.jid) || chat.jid;
 }
 

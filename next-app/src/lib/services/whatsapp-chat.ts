@@ -4,11 +4,13 @@ import "server-only";
 import type { WhatsAppChatAck, WhatsAppChatDirection, WhatsAppChatMediaType } from "@prisma/client";
 
 import { db } from "@/lib/db";
-import { asAck, asMediaType, chatJidFromRecipient, isGroupJid, messageTimestamp, previewFor, type ChatMessageInput } from "./whatsapp-chat-map";
+import { asAck, asMediaType, chatJidFromRecipient, conversationKey, formatPhone, isGroupJid, isLidJid, messageTimestamp, previewFor, realName, resolveChatName, type ChatMessageInput } from "./whatsapp-chat-map";
 
 export * from "./whatsapp-chat-map";
 
-export async function upsertChatMessages(connectionId: string, records: ChatMessageInput[]) {
+/** countUnread is off for history imports: old messages synced at pairing are not new to the user. */
+export async function upsertChatMessages(connectionId: string, records: ChatMessageInput[], options: { countUnread?: boolean } = {}) {
+  const countUnread = options.countUnread ?? true;
   const valid = records.filter((row) => row.providerMessageId && row.chatJid);
   if (!valid.length) return { chats: 0, messages: 0 };
   let messages = 0;
@@ -22,8 +24,10 @@ export async function upsertChatMessages(connectionId: string, records: ChatMess
     if (Number.isNaN(timestamp.getTime())) continue;
     const body = row.body ?? null;
     const preview = previewFor(mediaType, body, row.mediaFilename);
-    const name = (row.contactName || row.pushName || "").trim() || null;
     const isGroup = row.isGroup ?? isGroupJid(row.chatJid);
+    // In a group the push name is the sender, never the chat's name.
+    const name = (row.contactName || (isGroup || fromMe ? "" : row.pushName) || "").trim() || null;
+    const phoneJid = isLidJid(row.chatJid) && row.phoneJid ? row.phoneJid : null;
     const chat = await db.whatsAppChat.upsert({
       where: { connectionId_jid: { connectionId, jid: row.chatJid } },
       create: {
@@ -31,6 +35,7 @@ export async function upsertChatMessages(connectionId: string, records: ChatMess
         connectionId,
         jid: row.chatJid,
         name,
+        phoneJid,
         isGroup,
         lastMessageAt: timestamp,
         lastPreview: preview,
@@ -40,6 +45,7 @@ export async function upsertChatMessages(connectionId: string, records: ChatMess
       },
       update: {
         ...(name ? { name } : {}),
+        ...(phoneJid ? { phoneJid } : {}),
         isGroup,
       },
     });
@@ -55,7 +61,7 @@ export async function upsertChatMessages(connectionId: string, records: ChatMess
           ...(row.mediaFilename ? { mediaFilename: row.mediaFilename } : {}),
           mediaType,
           ack,
-          pushName: row.pushName || name,
+          ...(row.pushName && !fromMe ? { pushName: row.pushName } : {}),
         },
       });
     } else {
@@ -72,10 +78,10 @@ export async function upsertChatMessages(connectionId: string, records: ChatMess
           mediaFilename: row.mediaFilename || null,
           ack,
           timestamp,
-          pushName: row.pushName || name,
+          pushName: fromMe ? null : (row.pushName || (isGroup ? null : name)),
         },
       });
-      if (!fromMe) await db.whatsAppChat.update({ where: { id: chat.id }, data: { unreadCount: { increment: 1 } } });
+      if (!fromMe && countUnread) await db.whatsAppChat.update({ where: { id: chat.id }, data: { unreadCount: { increment: 1 } } });
     }
     messages += 1;
   }
@@ -113,21 +119,134 @@ export async function updateChatAck(connectionId: string, providerMessageId: str
   return true;
 }
 
-export async function upsertChatMeta(connectionId: string, chats: { jid: string; name?: string | null; isGroup?: boolean }[]) {
+export async function upsertChatMeta(connectionId: string, chats: { jid: string; name?: string | null; phoneJid?: string | null; isGroup?: boolean; unreadCount?: number | null }[]) {
+  const wanted = chats.filter((chat) => chat.jid);
+  if (!wanted.length) return;
+  // Only write what changed: the chat tab refreshes every few seconds.
+  const existing = new Map((await db.whatsAppChat.findMany({ where: { connectionId, jid: { in: wanted.map((chat) => chat.jid) } }, select: { id: true, jid: true, name: true, phoneJid: true, isGroup: true, unreadCount: true } })).map((row) => [row.jid, row]));
+  for (const chat of wanted) {
+    const isGroup = chat.isGroup ?? isGroupJid(chat.jid);
+    const name = chat.name?.trim() || null;
+    const phoneJid = isLidJid(chat.jid) && chat.phoneJid ? chat.phoneJid : null;
+    const row = existing.get(chat.jid);
+    if (!row) {
+      await db.whatsAppChat.create({ data: { id: randomUUID(), connectionId, jid: chat.jid, name, phoneJid, isGroup } }).catch(() => undefined);
+      continue;
+    }
+    // A real name never gets replaced by a bare number.
+    const nameUpdate = name && name !== row.name && (realName(name) || !realName(row.name)) ? { name } : {};
+    const phoneUpdate = phoneJid && phoneJid !== row.phoneJid ? { phoneJid } : {};
+    // WhatsApp's own unread count caps the local badge (never raises it, so a chat cleared here stays cleared).
+    const unreadUpdate = typeof chat.unreadCount === "number" && chat.unreadCount >= 0 && chat.unreadCount < row.unreadCount ? { unreadCount: chat.unreadCount } : {};
+    if (Object.keys(nameUpdate).length || Object.keys(phoneUpdate).length || Object.keys(unreadUpdate).length || row.isGroup !== isGroup) {
+      await db.whatsAppChat.update({ where: { id: row.id }, data: { ...nameUpdate, ...phoneUpdate, ...unreadUpdate, isGroup } });
+    }
+  }
+}
+
+/** Fill in phone numbers for LID chats from the session's stored LID↔phone mappings (read-only bridge call). */
+const lidCheckedAt = new Map<string, number>();
+export async function resolveLidChats(connection: { id: string; sessionKey: string; status: string }, force = false) {
+  if (connection.status !== "CONNECTED") return 0;
+  const last = lidCheckedAt.get(connection.id) || 0;
+  if (!force && Date.now() - last < 10 * 60_000) return 0;
+  lidCheckedAt.set(connection.id, Date.now());
+  const rows = await db.whatsAppChat.findMany({ where: { connectionId: connection.id, jid: { endsWith: "@lid" }, phoneJid: null }, select: { jid: true } });
+  if (!rows.length) return 0;
+  const { lookupWhatsAppLids } = await import("./whatsapp-bridge");
+  const { mappings } = await lookupWhatsAppLids(connection.sessionKey, rows.map((row) => row.jid));
+  let updated = 0;
+  for (const [lid, pn] of Object.entries(mappings || {})) {
+    if (!/^\d+@s\.whatsapp\.net$/.test(pn)) continue;
+    updated += (await db.whatsAppChat.updateMany({ where: { connectionId: connection.id, jid: lid, phoneJid: null }, data: { phoneJid: pn } })).count;
+  }
+  return updated;
+}
+
+export type ConversationItem = {
+  key: string;
+  jids: string[];
+  name: string;
+  phone: string | null;
+  isGroup: boolean;
+  lastMessageAt: Date | null;
+  lastPreview: string | null;
+  lastDirection: "IN" | "OUT" | null;
+  lastAck: WhatsAppChatAck | null;
+  unreadCount: number;
+};
+
+/** WhatsApp Web style list: one row per person or group with messages, newest first, with the best known name. */
+export async function listConversations(connectionId: string): Promise<ConversationItem[]> {
+  const chats = await db.whatsAppChat.findMany({ where: { connectionId }, select: { id: true, jid: true, name: true, phoneJid: true, isGroup: true, lastMessageAt: true, lastPreview: true, lastDirection: true, lastAck: true, unreadCount: true } });
+  const byJid = new Map(chats.map((chat) => [chat.jid, chat]));
+  const pushRows = await db.$queryRaw<{ chat_id: string; push_name: string }[]>`
+    select distinct on (chat_id) chat_id::text, push_name from whatsapp_chat_messages
+    where connection_id = ${connectionId}::uuid and not from_me and push_name is not null and push_name <> ''
+    order by chat_id, timestamp desc`;
+  const pushByChat = new Map(pushRows.map((row) => [row.chat_id, row.push_name]));
+  const groups = new Map<string, typeof chats>();
   for (const chat of chats) {
-    if (!chat.jid) continue;
-    await db.whatsAppChat.upsert({
-      where: { connectionId_jid: { connectionId, jid: chat.jid } },
-      create: {
-        id: randomUUID(),
-        connectionId,
-        jid: chat.jid,
-        name: chat.name || null,
-        isGroup: chat.isGroup ?? isGroupJid(chat.jid),
-      },
-      update: { ...(chat.name ? { name: chat.name } : {}), isGroup: chat.isGroup ?? isGroupJid(chat.jid) },
+    const key = conversationKey(chat);
+    groups.set(key, [...(groups.get(key) || []), chat]);
+  }
+  const items: ConversationItem[] = [];
+  for (const [key, members] of groups) {
+    const withMessages = members.filter((chat) => chat.lastMessageAt);
+    if (!withMessages.length) continue;
+    const latest = withMessages.reduce((a, b) => ((b.lastMessageAt?.getTime() || 0) > (a.lastMessageAt?.getTime() || 0) ? b : a));
+    const isGroup = members.some((chat) => chat.isGroup);
+    const keyChat = byJid.get(key);
+    const pushName = isGroup ? null : members.map((chat) => pushByChat.get(chat.id)).find(Boolean) || null;
+    const name = resolveChatName({ key, isGroup, names: [keyChat?.name, ...members.map((chat) => chat.name)], pushName });
+    items.push({
+      key,
+      jids: members.map((chat) => chat.jid),
+      name,
+      phone: isGroup || isLidJid(key) ? null : formatPhone(key),
+      isGroup,
+      lastMessageAt: latest.lastMessageAt,
+      lastPreview: latest.lastPreview,
+      lastDirection: latest.lastDirection,
+      lastAck: latest.lastAck,
+      unreadCount: members.reduce((sum, chat) => sum + chat.unreadCount, 0),
     });
   }
+  return items.sort((a, b) => (b.lastMessageAt?.getTime() || 0) - (a.lastMessageAt?.getTime() || 0));
+}
+
+export type ConversationMessage = {
+  id: string;
+  providerMessageId: string;
+  fromMe: boolean;
+  body: string | null;
+  mediaType: WhatsAppChatMediaType;
+  mediaFilename: string | null;
+  ack: WhatsAppChatAck;
+  timestamp: Date;
+  sender: string | null;
+};
+
+/** Newest page of a conversation (or the page before a cursor), returned oldest first. */
+export async function conversationMessages(connectionId: string, jids: string[], options: { before?: Date; limit?: number } = {}): Promise<{ messages: ConversationMessage[]; more: boolean }> {
+  const limit = Math.min(200, Math.max(1, options.limit ?? 60));
+  const rows = await db.whatsAppChatMessage.findMany({
+    where: { connectionId, chat: { jid: { in: jids } }, ...(options.before ? { timestamp: { lt: options.before } } : {}) },
+    orderBy: [{ timestamp: "desc" }, { createdAt: "desc" }],
+    take: limit + 1,
+    select: { id: true, providerMessageId: true, fromMe: true, body: true, mediaType: true, mediaFilename: true, ack: true, timestamp: true, pushName: true },
+  });
+  const more = rows.length > limit;
+  return {
+    more,
+    messages: rows.slice(0, limit).reverse().map(({ pushName, ...row }) => ({ ...row, sender: row.fromMe ? null : realName(pushName) })),
+  };
+}
+
+/** Members of one conversation, by its list key. */
+export async function conversationJids(connectionId: string, key: string) {
+  const rows = await db.whatsAppChat.findMany({ where: { connectionId, OR: [{ jid: key }, { phoneJid: key }] }, select: { jid: true } });
+  return rows.length ? rows.map((row) => row.jid) : [key];
 }
 
 /** Seed chats from older outbound delivery rows that predate the chat tables. Idempotent by provider message id. */
@@ -173,7 +292,7 @@ export async function importBridgeSnapshot(connectionId: string, snapshot: { cha
     ...(snapshot.messages || []),
     ...(snapshot.chats || []).flatMap((chat) => (chat.messages || []).map((message) => ({ ...message, chatJid: message.chatJid || chat.jid, contactName: message.contactName || chat.name }))),
   ];
-  return upsertChatMessages(connectionId, records);
+  return upsertChatMessages(connectionId, records, { countUnread: false });
 }
 
 export type OutboundRecordInput = {
@@ -213,6 +332,7 @@ export async function refreshChatsFromBridge(connection: { id: string; sessionKe
   } catch {
     /* The previous bridge build may not have the chat routes yet. */
   }
+  await resolveLidChats(connection).catch(() => undefined);
   const stale = !connection.lastHistorySyncAt || Date.now() - connection.lastHistorySyncAt.getTime() > 30 * 60_000;
   if (connection.status !== "CONNECTED" || !stale) return;
   try {

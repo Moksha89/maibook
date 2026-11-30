@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import pino from "pino";
 import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
-import { attachChatHandlers, getRawMessage, listChats, listMessages, snapshot, syncHistory } from "./chat-history.mjs";
+import { attachChatHandlers, getRawMessage, listChats, listMessages, rememberLidMapping, snapshot, storeFor, syncHistory } from "./chat-history.mjs";
 
 const TOKEN = process.env.BRIDGE_TOKEN || "";
 const HOST = process.env.BRIDGE_HOST || "127.0.0.1";
@@ -280,6 +280,28 @@ const server = http.createServer(async (request, response) => {
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 200)));
       const before = url.searchParams.get("before");
       return send(200, { jid, messages: listMessages(sessionKey, jid, { limit, before }) });
+    }
+    const lidMap = /^\/v1\/sessions\/([^/]+)\/lid-map$/.exec(url.pathname);
+    if (request.method === "POST" && lidMap) {
+      // Read-only: phone numbers for LID chats from the session's stored LID↔phone mappings. Sends nothing to WhatsApp.
+      const sessionKey = decodeURIComponent(lidMap[1]);
+      if (!validKey(sessionKey)) return send(400, { error: "Invalid session key" });
+      const state = sessions.get(sessionKey);
+      const repo = state?.sock?.signalRepository?.lidMapping;
+      if (!repo) { const error = new Error("WhatsApp is not connected."); error.status = 409; throw error; }
+      const body = await readJson(request).catch(() => ({}));
+      const lids = [...new Set((Array.isArray(body?.lids) ? body.lids : []).map((jid) => `${digitsOf(jid)}@lid`).filter((jid) => /^\d+@lid$/.test(jid)))].slice(0, 5000);
+      const store = storeFor(sessionKey);
+      const mappings = {};
+      for (let i = 0; i < lids.length; i += 200) {
+        const pairs = (await repo.getPNsForLIDs(lids.slice(i, i + 200)).catch(() => null)) || [];
+        for (const pair of pairs) {
+          const lid = `${digitsOf(pair.lid)}@lid`;
+          const pn = `${digitsOf(pair.pn)}@s.whatsapp.net`;
+          if (/^\d+@s\.whatsapp\.net$/.test(pn)) { mappings[lid] = pn; rememberLidMapping(store, lid, pn); }
+        }
+      }
+      return send(200, { mappings });
     }
     const history = /^\/v1\/sessions\/([^/]+)\/sync-history$/.exec(url.pathname);
     if (request.method === "POST" && history) {

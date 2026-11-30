@@ -38,3 +38,25 @@ test("normalizes inbound and outbound messages idempotently by id", () => {
   });
   assert.equal(again.providerMessageId, inbound.providerMessageId);
 });
+
+test("maps LID chats to phone numbers and names them from the phone contact", async () => {
+  const { rememberContact, rememberLidMapping, phoneJidFor, chatName, listChats } = await import("./chat-history.mjs");
+  const store = storeFor("lid-session");
+  rememberContact(store, { id: "971500000001@s.whatsapp.net", name: "Ravi Office" });
+  rememberLidMapping(store, "123456789:3@lid", "971500000001:3@s.whatsapp.net");
+  assert.equal(phoneJidFor(store, "123456789@lid"), "971500000001@s.whatsapp.net");
+  assert.equal(chatName(store, "123456789@lid", null), "Ravi Office");
+  rememberContact(store, { id: "555@lid", phoneNumber: "971500000002@s.whatsapp.net", notify: "Asha" });
+  assert.equal(phoneJidFor(store, "555@lid"), "971500000002@s.whatsapp.net");
+  assert.equal(chatName(store, "971500000002@s.whatsapp.net", null), "Asha");
+  const message = normalizedFromWaMessage(store, { key: { id: "M1", remoteJid: "555@lid", fromMe: false }, message: { conversation: "hi" }, messageTimestamp: 1700000000 });
+  assert.equal(message.phoneJid, "971500000002@s.whatsapp.net");
+  assert.ok(Array.isArray(listChats("lid-session")));
+});
+
+test("reads more message kinds instead of leaving them blank", () => {
+  assert.equal(extractContent({ message: { pollCreationMessageV3: { name: "Lunch?" } } }).text, "📊 Lunch?");
+  assert.equal(extractContent({ message: { editedMessage: { message: { conversation: "fixed" } } } }).text, "fixed");
+  assert.equal(extractContent({ message: { ptvMessage: {} } }).type, "VIDEO");
+  assert.equal(shouldSkipMessage({ message: { messageContextInfo: {} } }), true);
+});

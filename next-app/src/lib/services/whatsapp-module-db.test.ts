@@ -211,4 +211,43 @@ describe("WhatsApp module against Postgres", () => {
     expect(tables.map((row) => row.table_name)).toEqual(["wa_contacts", "wa_messages", "wa_outbox", "wa_status_events", "wa_webhook_events"]);
     expect(await prisma.whatsAppConnection.count()).toBe(0);
   });
+
+  it("web chat: LID chat joins the phone chat, names resolve, pages load, bad rows are dropped not the batch", async () => {
+    process.env.WHATSAPP_BRIDGE_TOKEN = "bridge-token-for-tests-123456";
+    const internal = await import("@/app/api/internal/whatsapp/webhook/route");
+    const chat = await import("./whatsapp-chat");
+    const connection = await prisma.whatsAppConnection.create({ data: { name: "E2E-chat", sessionKey: "e2e-chat-session" } });
+    const hook = (body: unknown) => internal.POST(new Request("http://127.0.0.1/api/internal/whatsapp/webhook", { method: "POST", body: JSON.stringify(body), headers: { authorization: "Bearer bridge-token-for-tests-123456", "content-type": "application/json" } }));
+    const base = Date.UTC(2026, 10, 1, 8) / 1000;
+    const rows = Array.from({ length: 70 }, (_, i) => ({ providerMessageId: `P${i}`, chatJid: "971500000001@s.whatsapp.net", fromMe: i % 2 === 0, body: `m${i}`, mediaType: "TEXT", timestamp: base + i, pushName: i % 2 ? "Ravi" : null }));
+    const bad = { providerMessageId: "", chatJid: "x", fromMe: "no", timestamp: {} };
+    expect((await hook({ sessionKey: "e2e-chat-session", event: "chat_messages", messages: [...rows, bad] })).status).toBe(200);
+    expect(await prisma.whatsAppChatMessage.count({ where: { connectionId: connection.id } })).toBe(70);
+    await hook({ sessionKey: "e2e-chat-session", event: "chat_messages", messages: [{ providerMessageId: "L1", chatJid: "123456789@lid", fromMe: false, body: "from lid", timestamp: base + 100, phoneJid: "971500000001@s.whatsapp.net" }] });
+    const many = Array.from({ length: 600 }, (_, i) => ({ jid: `9725000${String(i).padStart(5, "0")}@s.whatsapp.net`, name: null }));
+    expect((await hook({ sessionKey: "e2e-chat-session", event: "chats", chats: [...many, { jid: "120363000000000000@g.us", name: "Site team", isGroup: true }] })).status).toBe(200);
+    await hook({ sessionKey: "e2e-chat-session", event: "chat_messages", messages: [{ providerMessageId: "G1", chatJid: "120363000000000000@g.us", isGroup: true, contactName: "Site team", fromMe: false, body: "hello all", timestamp: base + 50, pushName: "Asha" }, { providerMessageId: "U1", chatJid: "918888777766@s.whatsapp.net", fromMe: false, timestamp: base + 10, mediaType: "IMAGE" }] });
+    const list = await chat.listConversations(connection.id);
+    const ravi = list.find((item) => item.key === "971500000001@s.whatsapp.net")!;
+    expect(ravi.jids.sort()).toEqual(["123456789@lid", "971500000001@s.whatsapp.net"]);
+    expect(ravi.name).toBe("Ravi");
+    expect(ravi.lastPreview).toBe("from lid");
+    expect(list.find((item) => item.isGroup)?.name).toBe("Site team");
+    expect(list.find((item) => item.key === "918888777766@s.whatsapp.net")?.name).toBe("+91 88887 77766");
+    expect(list.some((item) => item.key.startsWith("9725000"))).toBe(false);
+    // A saved contact name arrives later and wins over the push name; a bare number never replaces it.
+    await chat.upsertChatMeta(connection.id, [{ jid: "971500000001@s.whatsapp.net", name: "Ravi Office" }]);
+    await chat.upsertChatMeta(connection.id, [{ jid: "971500000001@s.whatsapp.net", name: "+971500000001" }]);
+    expect((await chat.listConversations(connection.id)).find((item) => item.key === ravi.key)?.name).toBe("Ravi Office");
+    const first = await chat.conversationMessages(connection.id, ravi.jids, { limit: 60 });
+    expect(first.messages).toHaveLength(60);
+    expect(first.more).toBe(true);
+    expect(first.messages.at(-1)?.body).toBe("from lid");
+    const older = await chat.conversationMessages(connection.id, ravi.jids, { before: first.messages[0].timestamp, limit: 60 });
+    expect(older.messages.map((m) => m.body)).toEqual(["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"]);
+    expect(older.more).toBe(false);
+    const group = await chat.conversationMessages(connection.id, ["120363000000000000@g.us"]);
+    expect(group.messages[0].sender).toBe("Asha");
+    expect(await chat.conversationJids(connection.id, ravi.key)).toHaveLength(2);
+  });
 });

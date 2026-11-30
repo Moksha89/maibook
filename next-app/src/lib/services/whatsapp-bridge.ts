@@ -40,6 +40,7 @@ export async function whatsAppSessionStatus(sessionKey: string): Promise<string>
 
 export type BridgeChatRow = {
   jid: string;
+  phoneJid?: string | null;
   name?: string | null;
   isGroup?: boolean;
   lastMessageAt?: number | null;
@@ -83,4 +84,18 @@ export async function syncWhatsAppHistory(sessionKey: string, body?: { jid?: str
   const json = await response.json().catch(() => ({})) as { error?: string; chats?: BridgeChatRow[]; messages?: Record<string, unknown>[]; historyRequested?: number };
   if (!response.ok) throw new Error(json.error || `WhatsApp bridge returned ${response.status}.`);
   return json;
+}
+
+/** Read-only: phone-number jids for LID chats, from the session's stored LID↔phone mappings. Sends nothing to WhatsApp. */
+export async function lookupWhatsAppLids(sessionKey: string, lids: string[]) {
+  const { url, token } = config();
+  const response = await fetch(`${url}/v1/sessions/${encodeURIComponent(sessionKey)}/lid-map`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ lids }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const json = await response.json().catch(() => ({})) as { error?: string; mappings?: Record<string, string> };
+  if (!response.ok) throw new Error(json.error || `WhatsApp bridge returned ${response.status}.`);
+  return { mappings: json.mappings || {} };
 }

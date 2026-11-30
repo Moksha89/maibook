@@ -884,6 +884,7 @@ model WhatsAppChat {
   connectionId  String                   @map("connection_id") @db.Uuid
   jid           String
   name          String?
+  phoneJid      String?                  @map("phone_jid")
   isGroup       Boolean                  @default(false) @map("is_group")
   lastMessageAt DateTime?                @map("last_message_at") @db.Timestamptz(6)
   lastPreview   String?                  @map("last_preview")
@@ -896,6 +897,7 @@ model WhatsAppChat {
 
   @@unique([connectionId, jid])
   @@index([connectionId, lastMessageAt])
+  @@index([connectionId, phoneJid])
   @@map("whatsapp_chats")
 }
 

@@ -10,7 +10,7 @@ import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizePhone } from "@/lib/domain/normalization";
 import { initializeWhatsAppSession, logoutWhatsAppSession, whatsAppSessionStatus } from "@/lib/services/whatsapp-bridge";
-import { clearLocalUnread, requestEarlierMessages } from "@/lib/services/whatsapp-chat";
+import { clearLocalUnread, conversationJids, conversationMessages, requestEarlierMessages, type ConversationMessage } from "@/lib/services/whatsapp-chat";
 
 async function defaultConnection() { return db.whatsAppConnection.upsert({ where: { name: "Primary" }, update: {}, create: { name: "Primary", sessionKey: randomUUID() } }); }
 
@@ -99,21 +99,34 @@ export async function retryWhatsAppDeliveryAction(_: ActionState, formData: Form
   return { status: "success", message: "Delivery re-queued." };
 }
 
+/** Asks the linked phone for older history of one conversation (WhatsApp's on-demand history; no chat message is sent). */
 export async function loadEarlierMessagesAction(formData: FormData): Promise<void> {
   await requirePermission("whatsapp.read");
-  const jid = String(formData.get("jid") || "");
-  if (!jid) return;
+  const key = String(formData.get("jid") || "");
+  if (!key) return;
   const connection = await defaultConnection();
-  try { await requestEarlierMessages({ id: connection.id, sessionKey: connection.sessionKey }, jid); }
-  catch { /* history is best-effort */ }
+  for (const jid of await conversationJids(connection.id, key)) {
+    try { await requestEarlierMessages({ id: connection.id, sessionKey: connection.sessionKey }, jid); }
+    catch { /* history is best-effort */ }
+  }
   revalidatePath("/whatsapp");
+}
+
+/** Older stored messages for the open conversation, for scroll-up paging. Called with FormData (ModSecurity blocks text/plain). */
+export async function loadOlderMessagesAction(formData: FormData): Promise<{ messages: ConversationMessage[]; more: boolean }> {
+  await requirePermission("whatsapp.read");
+  const key = String(formData.get("key") || "");
+  const before = new Date(Number(formData.get("before")));
+  if (!key || Number.isNaN(before.getTime())) return { messages: [], more: false };
+  const connection = await defaultConnection();
+  return conversationMessages(connection.id, await conversationJids(connection.id, key), { before, limit: 60 });
 }
 
 export async function openChatAction(formData: FormData): Promise<void> {
   await requirePermission("whatsapp.read");
-  const jid = String(formData.get("jid") || "");
-  if (!jid) return;
+  const key = String(formData.get("jid") || "");
+  if (!key) return;
   const connection = await defaultConnection();
-  await clearLocalUnread(connection.id, jid);
+  for (const jid of await conversationJids(connection.id, key)) await clearLocalUnread(connection.id, jid);
   revalidatePath("/whatsapp");
 }

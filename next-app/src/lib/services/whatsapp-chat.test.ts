@@ -67,7 +67,23 @@ describe("whatsapp chat mapping", () => {
 
   it("falls back to a +number display name when no contact name is known", () => {
     expect(displayName({ jid: "971501234567@s.whatsapp.net", name: "Amit" })).toBe("Amit");
-    expect(displayName({ jid: "971501234567@s.whatsapp.net" })).toBe("+971501234567");
+    expect(displayName({ jid: "971501234567@s.whatsapp.net" })).toBe("+971 50 123 4567");
     expect(displayName({ jid: "120363@g.us", isGroup: true })).toBe("Group");
+  });
+});
+
+describe("web chat names", () => {
+  it("formats numbers and picks the best name", async () => {
+    const { formatPhone, resolveChatName, conversationKey, realName } = await import("./whatsapp-chat-map");
+    expect(formatPhone("919876543210@s.whatsapp.net")).toBe("+91 98765 43210");
+    expect(formatPhone("971501234567")).toBe("+971 50 123 4567");
+    expect(realName("+91 98765 43210")).toBeNull();
+    expect(resolveChatName({ key: "919876543210@s.whatsapp.net", isGroup: false, names: [null, "+919876543210"], pushName: "Ravi" })).toBe("Ravi");
+    expect(resolveChatName({ key: "919876543210@s.whatsapp.net", isGroup: false, names: ["Ravi Office"], pushName: "Ravi" })).toBe("Ravi Office");
+    expect(resolveChatName({ key: "919876543210@s.whatsapp.net", isGroup: false, names: [] })).toBe("+91 98765 43210");
+    expect(resolveChatName({ key: "123@lid", isGroup: false, names: [] })).toBe("Unknown contact");
+    expect(resolveChatName({ key: "1@g.us", isGroup: true, names: [] })).toBe("Group");
+    expect(conversationKey({ jid: "123@lid", phoneJid: "9715@s.whatsapp.net" })).toBe("9715@s.whatsapp.net");
+    expect(conversationKey({ jid: "123@lid", phoneJid: null })).toBe("123@lid");
   });
 });
