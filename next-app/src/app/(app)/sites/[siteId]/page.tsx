@@ -51,7 +51,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
     take: 500,
   }) : [];
   const agentLines = await settlementAgentLines(settlements.map((settlement) => settlement.id));
-  const partsFor = (settlement: (typeof settlements)[number]) => multiSubAgentShares(settlement.identifier.type, settlement.amount.toString(), agentLines.get(settlement.id) ?? []);
+  const partsFor = (settlement: (typeof settlements)[number]) => multiSubAgentShares(settlement.identifier.type, settlement.amount.toString(), agentLines.get(settlement.id) ?? [], { name: settlement.agent.name, agentPercentage: settlement.agentPercentage });
   const settlementIds = settlements.map((settlement) => settlement.id);
   const ledgerEntries = settlementIds.length ? await db.ledgerEntry.findMany({
     where: { sourceEntity: "Settlement", sourceId: { in: settlementIds } },

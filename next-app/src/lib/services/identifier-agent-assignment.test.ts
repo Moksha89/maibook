@@ -191,7 +191,10 @@ describe("multi sub-agent rule (primary + secondaries)", () => {
     expect(parts).toEqual([{ name: "P", percent: 82, share: 82000 }, { name: "S", percent: 5, share: 5000 }]);
     expect(formatAgentShareNames(parts!)).toBe("P 82% · S 5%");
     expect(multiSubAgentShares("SUB_AGENT", -100000, [{ name: "P", rate: 0.18 }, { name: "S", rate: 0.05 }])!.map((part) => part.share)).toEqual([-82000, -5000]);
-    expect(multiSubAgentShares("SUB_AGENT", 100000, [{ name: "P", rate: 0.18 }])).toBeNull();
+    // Single sub-agent IDs show the sub-agent's own % too (80%, not our 20%); ledger rate stays 0.2.
+    expect(multiSubAgentShares("SUB_AGENT", 1000000, [{ name: "VINAYAKA", rate: "0.2" }])).toEqual([{ name: "VINAYAKA", percent: 80, share: 800000 }]);
+    // No ledger lines (reversed): fall back to the stored remainder % (18 → own 82).
+    expect(multiSubAgentShares("SUB_AGENT", 100000, [], { name: "PV", agentPercentage: "18" })).toEqual([{ name: "PV", percent: 82, share: 82000 }]);
     expect(multiSubAgentShares("AGENT", 100000, [{ name: "U", rate: 0.4 }, { name: "P", rate: 0.1 }])).toBeNull();
   });
 

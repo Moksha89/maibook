@@ -86,18 +86,26 @@ export function formatAgentSplits(rows: { name: string; splitPercentage: number 
 export type SettlementAgentShare = { name: string; percent: number; share: number };
 
 /**
- * Each agent's own % of the total and own share for a posted multi sub-agent settlement, from its ledger lines
- * (line rate is a fraction). Primary (first line) stores the remainder it passes to us, so its own % = 100 − rate%;
- * secondaries store their own %. Share = settlement × own% (signed like the other settlement shares).
- * Returns null for anything else (normal IDs and single-agent settlements keep their existing columns).
+ * Display-only: each sub-agent's OWN % of the total and own share for a posted SubAgent settlement (single or multi).
+ * Ledger lines store a fraction rate: the primary (first line) stores the remainder it passes to us, so its own % = 100 − rate%;
+ * secondaries store their own %. Without ledger lines (e.g. a reversed settlement) falls back to the settlement's
+ * stored agent % (our remainder), own % = 100 − that. Share = settlement × own% (signed like other settlement shares).
+ * Returns null for normal (AGENT) IDs, which keep their existing columns. Ledger math is unchanged.
  */
-export function multiSubAgentShares(type: "AGENT" | "SUB_AGENT" | undefined, amount: DecimalInput, lines: { name: string; rate: number | string | { toString(): string } }[]): SettlementAgentShare[] | null {
-  if (type !== "SUB_AGENT" || lines.length < 2) return null;
+export function multiSubAgentShares(type: "AGENT" | "SUB_AGENT" | undefined, amount: DecimalInput, lines: { name: string; rate: number | string | { toString(): string } }[], fallback?: { name: string; agentPercentage: number | string | { toString(): string } }): SettlementAgentShare[] | null {
+  if (type !== "SUB_AGENT") return null;
   const settlement = decimal(amount);
+  const num = (value: number | string | { toString(): string }) => decimal(typeof value === "object" ? value.toString() : value);
+  const share = (percent: ReturnType<typeof decimal>) => Number(settlement.mul(percent).div(100).toDecimalPlaces(8).toString());
+  if (!lines.length) {
+    if (!fallback) return null;
+    const percent = decimal(100).sub(num(fallback.agentPercentage));
+    return [{ name: fallback.name, percent: round4(Number(percent.toString())), share: share(percent) }];
+  }
   return lines.map((line, index) => {
-    const ratePct = decimal(typeof line.rate === "object" ? line.rate.toString() : line.rate).mul(100);
+    const ratePct = num(line.rate).mul(100);
     const percent = index === 0 ? decimal(100).sub(ratePct) : ratePct;
-    return { name: line.name, percent: round4(Number(percent.toString())), share: Number(settlement.mul(percent).div(100).toDecimalPlaces(8).toString()) };
+    return { name: line.name, percent: round4(Number(percent.toString())), share: share(percent) };
   });
 }
 

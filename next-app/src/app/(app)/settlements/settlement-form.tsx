@@ -50,6 +50,9 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
   const uplineMag = round(absolute * uplinePercent / 100);
   const uplineShare = round(uplineMag * -sign);
   const companyShare = round((isSubAgent ? agentMag - uplineMag : absolute - uplineMag - agentMag) * sign);
+  // Display only: a sub-agent's own % of the total and own share (the remainder above stays the ledger math).
+  const shownPercent = isSubAgent ? configured : applied;
+  const shownShare = isSubAgent ? round(absolute * configured / 100 * sign) : agentShare;
   const agentBalance = Number(identifier?.agentBalance ?? 0);
   // Multi sub-agent: the first row is the primary (P% of total, passes the rest to us); each secondary's S% of total is paid from our share.
   const splits = identifier?.splits ?? [];
@@ -72,7 +75,7 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
       <div className="mt-2 grid grid-cols-5 rounded-lg border border-[#f0dca8] bg-[#fff8e6] px-3 py-2" style={{ columnGap: 12 }}>
         <Stat label="Agent" value={identifier?.agentName ?? "-"} />
         <Stat label="Type" value={identifier ? (identifier.type === "SUB_AGENT" ? "Sub Agent" : "Agent") : "-"} />
-        <Stat label="Agent %" value={identifier ? `${applied.toFixed(2)}%` : "-"} />
+        <Stat label="Agent %" value={identifier ? (multiSub ? splits.map((row) => `${row.percentage.toFixed(2)}%`).join(" · ") : `${shownPercent.toFixed(2)}%`) : "-"} />
         <Stat label="ID balance" value={identifier ? money(Number(identifier.balance)) : "-"} tone={identifier ? balanceColor(identifier.balance) : undefined} />
         <Stat label="Agent balance" value={identifier ? money(agentBalance) : "-"} tone={identifier ? balanceColor(agentBalance) : undefined} />
       </div>
@@ -83,7 +86,7 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
       </div>
       <div className="mt-2 overflow-hidden rounded-lg border border-[#d5dbe6]">
         <div className="grid grid-cols-4 bg-white px-3 py-2" style={{ columnGap: 12 }}>
-          <Stat label="Agent share" value={ready ? money(agentShare) : "-"} />
+          <Stat label="Agent share" value={ready ? (multiSub ? splits.map((row) => money(round(absolute * row.percentage / 100 * sign))).join(" · ") : money(shownShare)) : "-"} />
           <Stat label="Upline share" value={ready ? money(uplineShare) : "-"} />
           <Stat label="Company share" value={ready ? money(companyShare) : "-"} />
           <Stat label="Agent balance after" value={ready ? money(balanceAfter) : "-"} tone={ready ? balanceColor(balanceAfter) : undefined} />

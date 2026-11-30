@@ -3,7 +3,7 @@
 import { useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-import { Check, MessageSquare } from "lucide-react";
+import { Check, MessageSquare, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { ActionState } from "@/lib/actions/types";
@@ -45,7 +45,6 @@ function Row({ row }: { row: SheetRow }) {
   }
 
   return (
-    <>
     <tr className="border-t hover:bg-[#fafbfc]">
       <td className="px-3 py-1.5 font-mono font-semibold">{row.value}</td>
       <td className="px-3 py-1.5">{row.type === "SUB_AGENT" ? "Sub Agent" : "Agent"}</td>
@@ -60,13 +59,15 @@ function Row({ row }: { row: SheetRow }) {
       <td className="px-3 py-1.5">
         <form onSubmit={submit} className="flex items-center justify-end gap-1.5">
           <input type="number" step="0.01" inputMode="decimal" aria-label={`Settlement amount for ${row.value}`} value={amountText} onChange={(event) => setAmountText(event.target.value)} disabled={pending} className="h-7 w-32 rounded-full border border-[#d5dbe6] bg-white px-3 text-right font-mono text-xs outline-none focus:border-[#3b5fd4]" />
+          {remarkOpen ? <>
+            <input autoFocus aria-label={`Remark for ${row.value}`} placeholder={`Settlement ${row.value}`} value={remark} maxLength={500} onChange={(event) => setRemark(event.target.value.toUpperCase())} disabled={pending} className="h-7 w-44 rounded-full border border-[#d5dbe6] bg-white px-3 text-xs outline-none focus:border-[#3b5fd4]" />
+            <Button type="button" size="xs" iconOnly icon={X} variant="secondary" aria-label="Clear remark" title="Clear remark" onClick={() => { setRemark(""); setRemarkOpen(false); }} className="!size-6 [&_svg]:!size-3" />
+          </> : null}
           <Button type="button" size="xs" iconOnly icon={MessageSquare} variant="secondary" aria-label={`Remark for ${row.value}`} aria-expanded={remarkOpen} title="Remark" onClick={() => setRemarkOpen(!remarkOpen)} className={`!size-6 [&_svg]:!size-3 ${remark.trim() ? "!text-[#8a6012]" : ""}`} />
           <Button type="submit" size="xs" iconOnly icon={Check} loading={pending} aria-label={`Post settlement for ${row.value}`} title="Post settlement" disabled={!valid || pending} className="!size-6 !bg-[#ffc107] !text-[#111] !ring-0 hover:!brightness-110 [&_svg]:!size-3" />
         </form>
       </td>
     </tr>
-    {remarkOpen ? <tr className="bg-white"><td colSpan={7} className="px-3 py-1.5"><input aria-label={`Remark for ${row.value}`} placeholder={`Settlement ${row.value}`} value={remark} maxLength={500} onChange={(event) => setRemark(event.target.value.toUpperCase())} disabled={pending} className="h-7 w-full max-w-md rounded-full border border-[#d5dbe6] bg-white px-3 text-xs outline-none focus:border-[#3b5fd4]" /></td></tr> : null}
-    </>
   );
 }
 
