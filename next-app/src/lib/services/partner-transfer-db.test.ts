@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { partnerBalanceDue, partnerEntryShare, partnerRunningBalances } from "./partner-entries";
 
 const PG_BIN = "/usr/lib/postgresql/17/bin";
 const NEXT_APP = join(process.cwd());
@@ -193,5 +194,40 @@ describe("owner_entries transfer direction check", () => {
         },
       }),
     ).rejects.toThrow(/23514|owner_entries_direction_check/);
+
+    // Signs are computed at read time: outbound is minus for the sender, inbound is plus for the receiver.
+    // Paid 10 and Received 5 on A keep their existing signs.
+    expect(partnerEntryShare("PAID", 10)).toBe(10);
+    expect(partnerEntryShare("RECEIVED", 5)).toBe(-5);
+    expect(partnerEntryShare("TRANSFER_OUT", 1)).toBe(-1);
+    expect(partnerEntryShare("TRANSFER_IN", 2)).toBe(2);
+    expect(partnerEntryShare("TRANSFER_IN", 1)).toBe(1);
+    expect(partnerEntryShare("TRANSFER_OUT", 2)).toBe(-2);
+
+    const aPayments = aRows.map((row) => ({ direction: row.direction, amount: Number(row.amount) }));
+    const bPayments = bRows.map((row) => ({ direction: row.direction, amount: Number(row.amount) }));
+    const aPaidReceived = [
+      { direction: "PAID", amount: 10 },
+      { direction: "RECEIVED", amount: 5 },
+    ];
+    expect(partnerBalanceDue(0, [...aPaidReceived, ...aPayments])).toBe(6);
+    expect(partnerBalanceDue(0, bPayments)).toBe(-1);
+
+    const aHistory = partnerRunningBalances([
+      { id: "paid", ownerShare: partnerEntryShare("PAID", 10) },
+      { id: "received", ownerShare: partnerEntryShare("RECEIVED", 5) },
+      { id: "out", ownerShare: partnerEntryShare("TRANSFER_OUT", 1) },
+      { id: "in", ownerShare: partnerEntryShare("TRANSFER_IN", 2) },
+    ]);
+    const bHistory = partnerRunningBalances([
+      { id: "in", ownerShare: partnerEntryShare("TRANSFER_IN", 1) },
+      { id: "out", ownerShare: partnerEntryShare("TRANSFER_OUT", 2) },
+    ]);
+    expect(aHistory.map((row) => row.balance)).toEqual([10, 5, 4, 6]);
+    expect(bHistory.map((row) => row.balance)).toEqual([1, -1]);
+    expect(aHistory.find((row) => row.id === "out")?.ownerShare).toBe(-1);
+    expect(aHistory.find((row) => row.id === "in")?.ownerShare).toBe(2);
+    expect(bHistory.find((row) => row.id === "in")?.ownerShare).toBe(1);
+    expect(bHistory.find((row) => row.id === "out")?.ownerShare).toBe(-2);
   }, 60_000);
 });

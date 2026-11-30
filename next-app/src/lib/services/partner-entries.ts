@@ -4,11 +4,14 @@ export type PartnerPaymentDirection = "PAID" | "RECEIVED";
 export type PartnerTransferDirection = "TRANSFER_OUT" | "TRANSFER_IN";
 export type PartnerEntryDirection = PartnerPaymentDirection | PartnerTransferDirection;
 
-/** Paid to the partner, or a transfer out, moves the balance toward positive. Received, or a transfer in, moves it the other way. */
+/** Paid to the partner moves the balance toward positive. Received moves it the other way.
+ *  An outbound transfer (the sender) is negative; an inbound transfer (the receiver) is positive. */
 export function partnerEntryShare(direction: string, amount: number) {
   const value = Math.abs(amount);
-  if (direction === "RECEIVED" || direction === "TRANSFER_IN") return -value;
-  if (direction === "PAID" || direction === "TRANSFER_OUT") return value;
+  if (direction === "RECEIVED") return -value;
+  if (direction === "PAID") return value;
+  if (direction === "TRANSFER_OUT") return -value;
+  if (direction === "TRANSFER_IN") return value;
   return 0;
 }
 
@@ -35,13 +38,13 @@ export function includePartnerShareRow(sharePercent: number) {
 }
 
 /**
- * Move amount from one partner's overall balance to another's.
- * The transferable amount is not capped by the from-partner's balance; the from balance may change sign.
- * The total of the two balances is unchanged.
+ * Move amount from the sending partner to the receiving partner.
+ * The sender's balance decreases and the receiver's increases. The transferable amount is not
+ * capped by the from-partner's balance; the from balance may change sign. The total of the two balances is unchanged.
  */
 export function applyPartnerTransfer(fromBalance: number, toBalance: number, amount: number) {
   const value = Math.abs(amount);
-  return { fromBalance: fromBalance + value, toBalance: toBalance - value };
+  return { fromBalance: fromBalance - value, toBalance: toBalance + value };
 }
 
 
