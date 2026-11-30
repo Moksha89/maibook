@@ -43,3 +43,31 @@ export function applyPartnerTransfer(fromBalance: number, toBalance: number, amo
   const value = Math.abs(amount);
   return { fromBalance: fromBalance + value, toBalance: toBalance - value };
 }
+
+
+export type PartnerTransferSide = "OUTBOUND" | "INBOUND";
+
+/** Map a stored transfer direction to the history tag shown for that partner. */
+export function partnerTransferSide(direction: string): PartnerTransferSide {
+  return direction === "TRANSFER_IN" ? "INBOUND" : "OUTBOUND";
+}
+
+/**
+ * Resolve the stored from/to partners from this partner, the other partner, and the chosen side.
+ * Outbound: money leaves this partner. Inbound: money arrives from the other partner.
+ */
+export function partnerTransferEnds(selfId: string, otherId: string, side: PartnerTransferSide) {
+  if (side === "INBOUND") return { fromOwnerId: otherId, toOwnerId: selfId };
+  return { fromOwnerId: selfId, toOwnerId: otherId };
+}
+
+/** History label and counterparty text for one partner's side of an internal transfer. */
+export function partnerTransferView(direction: string, counterpartName: string) {
+  const side = partnerTransferSide(direction);
+  const name = counterpartName.trim() || "-";
+  return {
+    side,
+    tag: side,
+    counterpartyLabel: name === "-" ? "-" : side === "INBOUND" ? `From ${name}` : `To ${name}`,
+  };
+}

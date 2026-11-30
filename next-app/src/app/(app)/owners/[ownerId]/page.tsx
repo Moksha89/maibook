@@ -16,7 +16,7 @@ import { deleteOwnerEntryAction, unassignOwnerCompanyAction } from "../actions";
 import { OwnerEntryBar } from "./owner-entry-bar";
 import { EditOwnerEntryForm } from "./edit-owner-entry-form";
 import { TransferForm } from "../transfer-form";
-import { includePartnerShareRow, partnerBalanceDue, partnerEntryShare, partnerRunningBalances } from "@/lib/services/partner-entries";
+import { includePartnerShareRow, partnerBalanceDue, partnerEntryShare, partnerRunningBalances, partnerTransferView } from "@/lib/services/partner-entries";
 import { Tabs } from "@/components/ui/tabs";
 import { Pagination } from "@/components/ui/pagination";
 import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
@@ -89,27 +89,33 @@ export default async function OwnerPage({ params, searchParams }: { params: Prom
   const allPayments = owner.entries;
   const payments = allPayments.filter((entry) => !entry.deletedAt);
   const deletedPayments = allPayments.filter((entry) => entry.deletedAt);
-  const transferGroupIds = [...new Set(payments.map((entry) => entry.groupId).filter((id): id is string => Boolean(id)))];
-  const counterparts = transferGroupIds.length ? await db.ownerEntry.findMany({ where: { groupId: { in: transferGroupIds }, deletedAt: null, ownerId: { not: owner.id } }, include: { owner: { select: { id: true, name: true } } } }) : [];
+  const transferGroupIds = [...new Set(allPayments.map((entry) => entry.groupId).filter((id): id is string => Boolean(id)))];
+  const counterparts = transferGroupIds.length ? await db.ownerEntry.findMany({ where: { groupId: { in: transferGroupIds }, ownerId: { not: owner.id } }, include: { owner: { select: { id: true, name: true } } } }) : [];
+  const counterpartOf = (groupId: string | null, live: boolean) => {
+    if (!groupId) return undefined;
+    const matches = counterparts.filter((row) => row.groupId === groupId);
+    return (live ? matches.find((row) => !row.deletedAt) : matches.find((row) => row.deletedAt)) ?? matches[0];
+  };
   const partners = await db.owner.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } });
   const totalProfit = companies.reduce((sum, row) => sum + row.ownerProfit, 0);
   const paymentRows = payments.map((entry) => {
     const amount = Number(entry.amount.toString());
     const direction = entry.direction;
-    const counterpart = counterparts.find((row) => row.groupId === entry.groupId);
+    const counterpart = counterpartOf(entry.groupId, true);
     const isTransfer = direction === "TRANSFER_OUT" || direction === "TRANSFER_IN";
+    const transfer = isTransfer ? partnerTransferView(direction, counterpart?.owner.name ?? "-") : null;
     return {
       id: entry.id,
       kind: "payment" as const,
       date: entry.entryDate,
       createdAt: entry.createdAt,
-      companyName: isTransfer ? (direction === "TRANSFER_OUT" ? `To ${counterpart?.owner.name ?? "-"}` : `From ${counterpart?.owner.name ?? "-"}`) : "-",
+      companyName: transfer ? transfer.counterpartyLabel : "-",
       companyId: "",
       groupId: entry.groupId,
       fromOwnerId: direction === "TRANSFER_IN" ? counterpart?.owner.id ?? "" : owner.id,
       toOwnerId: direction === "TRANSFER_OUT" ? counterpart?.owner.id ?? "" : owner.id,
       isTransfer,
-      idValue: isTransfer ? "TRANSFER" : direction === "RECEIVED" ? "RECEIVED" : "PAID",
+      idValue: transfer ? transfer.tag : direction === "RECEIVED" ? "RECEIVED" : "PAID",
       remarks: entry.remarks || (isTransfer ? "INTERNAL TRANSFER" : direction === "PAID" ? "PAID TO PARTNER" : "RECEIVED FROM PARTNER"),
       amount,
       ownerShare: partnerEntryShare(direction, amount),
@@ -121,8 +127,10 @@ export default async function OwnerPage({ params, searchParams }: { params: Prom
   const deletedRows = deletedPayments.map((entry) => {
     const amount = Number(entry.amount.toString());
     const direction = entry.direction;
+    const counterpart = counterpartOf(entry.groupId, false);
     const isTransfer = direction === "TRANSFER_OUT" || direction === "TRANSFER_IN";
-    return { id: entry.id, kind: "payment" as const, date: entry.entryDate, createdAt: entry.createdAt, companyName: "-", companyId: "", groupId: entry.groupId, fromOwnerId: owner.id, toOwnerId: owner.id, isTransfer, idValue: isTransfer ? "TRANSFER" : direction, remarks: entry.remarks || "", amount, ownerShare: partnerEntryShare(direction, amount), direction, balance: 0 };
+    const transfer = isTransfer ? partnerTransferView(direction, counterpart?.owner.name ?? "-") : null;
+    return { id: entry.id, kind: "payment" as const, date: entry.entryDate, createdAt: entry.createdAt, companyName: transfer ? transfer.counterpartyLabel : "-", companyId: "", groupId: entry.groupId, fromOwnerId: direction === "TRANSFER_IN" ? counterpart?.owner.id ?? "" : owner.id, toOwnerId: direction === "TRANSFER_OUT" ? counterpart?.owner.id ?? "" : owner.id, isTransfer, idValue: transfer ? transfer.tag : direction, remarks: entry.remarks || "", amount, ownerShare: partnerEntryShare(direction, amount), direction, balance: 0 };
   }).sort((x, y) => y.date.getTime() - x.date.getTime() || y.createdAt.getTime() - x.createdAt.getTime());
   const visibleLedger = showDeleted ? deletedRows : ledger;
   const pagedLedger = pageRows(visibleLedger, query.page);
@@ -156,7 +164,7 @@ export default async function OwnerPage({ params, searchParams }: { params: Prom
     {tab === "entries" ? <><EntryScopeTabs pathname={`/owners/${owner.id}`} params={{ tab: "entries" }} deleted={showDeleted} /><section className="overflow-hidden rounded-lg border bg-white">
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">{showDeleted ? "Deleted entries" : "Entries"}</h2><div className="flex items-center gap-2">{canEdit && partners.length > 1 ? <TransferForm partners={partners} defaultFromId={owner.id} /> : null}<span className="shrink-0 rounded-full border border-[#d5dbe6] bg-[#f7f8fa] px-3 py-1 text-xs text-[#647386]">Balance due <b className={`ml-1 font-mono text-sm ${tone(balance)}`}>{money(balance)}</b></span></div></div>
       <div className="overflow-x-auto"><table className="w-full min-w-[860px] text-left text-xs"><thead className="bg-[#ffeebb] text-[#152235]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">ID</th><th className="px-3 py-2">Remarks</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">Partner share</th><th className="px-3 py-2 text-right">Balance</th>{canEdit && !showDeleted ? <th className="px-3 py-2 text-right">Actions</th> : null}</tr></thead>
-      <tbody>{pagedLedger.rows.map((row) => <tr key={`${row.kind}-${row.id}`} className={`cursor-default border-t border-white hover:brightness-95 ${Number(row.ownerShare) < 0 ? "bg-[#f8d7da]" : "bg-[#fff3cd]"}`}><td className="whitespace-nowrap px-3 py-2">{dayStamp(row.date, row.createdAt)}</td><td className="px-3 py-2">{row.companyName}</td><td className="px-3 py-2 font-mono font-semibold">{row.idValue}</td><td className="px-3 py-2">{row.remarks || "-"}</td><td className="px-3 py-2 text-right font-mono font-semibold">{money(row.amount)}</td><td className="px-3 py-2 text-right font-mono">{money(row.ownerShare)}</td><td className={`px-3 py-2 text-right font-mono font-semibold ${tone(row.balance)}`}>{money(row.balance)}</td>{canEdit && !showDeleted ? <td className="px-3 py-2"><div className="flex justify-end gap-1">{row.kind === "payment" ? <>{row.isTransfer ? <TransferForm partners={partners} entry={{ id: row.id, fromOwnerId: row.fromOwnerId, toOwnerId: row.toOwnerId, amount: String(Math.round(row.amount)), remarks: row.remarks === "INTERNAL TRANSFER" ? "" : row.remarks }} /> : <EditOwnerEntryForm entry={{ id: row.id, ownerId: owner.id, entryDate: dateInput(row.date), entryTime: timeInput(row.createdAt), direction: row.direction === "RECEIVED" ? "RECEIVED" : "PAID", amount: String(Math.round(row.amount)), remarks: row.remarks === "PAID TO PARTNER" || row.remarks === "RECEIVED FROM PARTNER" ? "" : row.remarks }} />}<ActionButton action={deleteOwnerEntryAction} fields={{ entryId: row.id }} label="Delete" danger confirmMessage={row.isTransfer ? "Delete this transfer from both partners?" : "Delete this partner entry?"} /></> : null}</div></td> : null}</tr>)}</tbody></table></div>
+      <tbody>{pagedLedger.rows.map((row) => <tr key={`${row.kind}-${row.id}`} className={`cursor-default border-t border-white hover:brightness-95 ${Number(row.ownerShare) < 0 ? "bg-[#f8d7da]" : "bg-[#fff3cd]"}`}><td className="whitespace-nowrap px-3 py-2">{dayStamp(row.date, row.createdAt)}</td><td className="px-3 py-2">{row.companyName}</td><td className="px-3 py-2 font-mono font-semibold">{row.idValue}</td><td className="px-3 py-2">{row.remarks || "-"}</td><td className="px-3 py-2 text-right font-mono font-semibold">{money(row.amount)}</td><td className="px-3 py-2 text-right font-mono">{money(row.ownerShare)}</td><td className={`px-3 py-2 text-right font-mono font-semibold ${tone(row.balance)}`}>{money(row.balance)}</td>{canEdit && !showDeleted ? <td className="px-3 py-2"><div className="flex justify-end gap-1">{row.kind === "payment" ? <>{row.isTransfer ? <TransferForm partners={partners} defaultFromId={owner.id} entry={{ id: row.id, fromOwnerId: row.fromOwnerId, toOwnerId: row.toOwnerId, amount: String(Math.round(row.amount)), remarks: row.remarks === "INTERNAL TRANSFER" ? "" : row.remarks, direction: row.direction }} /> : <EditOwnerEntryForm entry={{ id: row.id, ownerId: owner.id, entryDate: dateInput(row.date), entryTime: timeInput(row.createdAt), direction: row.direction === "RECEIVED" ? "RECEIVED" : "PAID", amount: String(Math.round(row.amount)), remarks: row.remarks === "PAID TO PARTNER" || row.remarks === "RECEIVED FROM PARTNER" ? "" : row.remarks }} />}<ActionButton action={deleteOwnerEntryAction} fields={{ entryId: row.id }} label="Delete" danger confirmMessage={row.isTransfer ? "Delete this transfer from both partners?" : "Delete this partner entry?"} /></> : null}</div></td> : null}</tr>)}</tbody></table></div>
       {!visibleLedger.length ? <p className="px-3 py-6 text-center text-xs text-[#647386]">{showDeleted ? "Nothing deleted." : "No entries yet."}</p> : null}
       <Pagination pathname={`/owners/${owner.id}`} params={{ tab: "entries", deleted: showDeleted ? "1" : undefined }} page={pagedLedger.current} pages={pagedLedger.pages} total={pagedLedger.total} />
     </section>

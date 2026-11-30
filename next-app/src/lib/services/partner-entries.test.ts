@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPartnerTransfer, includePartnerShareRow, partnerBalanceDue, partnerEntryShare, partnerPaymentShare, partnerRunningBalances } from "./partner-entries";
+import { applyPartnerTransfer, includePartnerShareRow, partnerBalanceDue, partnerEntryShare, partnerPaymentShare, partnerRunningBalances, partnerTransferEnds, partnerTransferSide, partnerTransferView } from "./partner-entries";
 
 describe("partner payments", () => {
   it("reduces what the company owes when we pay the partner", () => {
@@ -49,5 +49,32 @@ describe("internal transfers", () => {
     expect(result).toEqual({ fromBalance: 5000, toBalance: -40580 });
     expect(result.fromBalance + result.toBalance).toBe(beforeFrom + beforeTo);
     expect(applyPartnerTransfer(2000, -8000, 50000)).toEqual({ fromBalance: 52000, toBalance: -58000 });
+  });
+
+  it("tags each partner's own row as Outbound or Inbound and names the other partner", () => {
+    expect(partnerTransferSide("TRANSFER_OUT")).toBe("OUTBOUND");
+    expect(partnerTransferSide("TRANSFER_IN")).toBe("INBOUND");
+    expect(partnerTransferEnds("partner-a", "partner-b", "OUTBOUND")).toEqual({ fromOwnerId: "partner-a", toOwnerId: "partner-b" });
+    expect(partnerTransferEnds("partner-a", "partner-b", "INBOUND")).toEqual({ fromOwnerId: "partner-b", toOwnerId: "partner-a" });
+    expect(partnerTransferView("TRANSFER_OUT", "LEE")).toEqual({ side: "OUTBOUND", tag: "OUTBOUND", counterpartyLabel: "To LEE" });
+    expect(partnerTransferView("TRANSFER_IN", "LEE")).toEqual({ side: "INBOUND", tag: "INBOUND", counterpartyLabel: "From LEE" });
+  });
+
+  it("keeps each partner's running balance on their own entry only, with no double count", () => {
+    const amount = 10000;
+    const aRows = partnerRunningBalances([{ id: "a-out", ownerShare: partnerEntryShare("TRANSFER_OUT", amount) }]);
+    const bRows = partnerRunningBalances([{ id: "b-in", ownerShare: partnerEntryShare("TRANSFER_IN", amount) }]);
+    expect(aRows).toEqual([{ id: "a-out", ownerShare: 10000, balance: 10000 }]);
+    expect(bRows).toEqual([{ id: "b-in", ownerShare: -10000, balance: -10000 }]);
+    const aBalance = partnerBalanceDue(-27440, [{ direction: "TRANSFER_OUT", amount }]);
+    const bBalance = partnerBalanceDue(-30580, [{ direction: "TRANSFER_IN", amount }]);
+    expect(aBalance).toBe(-17440);
+    expect(bBalance).toBe(-40580);
+    expect(aBalance + bBalance).toBe(-27440 + -30580);
+    const doubled = partnerRunningBalances([
+      { id: "a-out", ownerShare: partnerEntryShare("TRANSFER_OUT", amount) },
+      { id: "b-in", ownerShare: partnerEntryShare("TRANSFER_IN", amount) },
+    ]);
+    expect(doubled.at(-1)?.balance).toBe(0);
   });
 });
