@@ -13,7 +13,7 @@ const label = "text-[11px] font-semibold text-[#3b4d63]";
 const field = "mt-0.5 !text-xs [&_input]:!h-7 [&_select]:!h-7 [&_select]:!text-xs";
 
 export function EditOwnerEntryForm({ entry }: {
-  entry: { id: string; ownerId: string; entryDate: string; entryTime: string; direction: "PAID" | "RECEIVED"; amount: string; remarks: string };
+  entry: { id: string; ownerId: string; direction: "PAID" | "RECEIVED"; amount: string; remarks: string };
 }) {
   const [state, action, pending] = useModalAction(updateOwnerEntryAction, {} as ActionState);
   const [direction, setDirection] = useState<"PAID" | "RECEIVED">(entry.direction);
@@ -23,11 +23,7 @@ export function EditOwnerEntryForm({ entry }: {
         <input type="hidden" name="entryId" value={entry.id} />
         <input type="hidden" name="ownerId" value={entry.ownerId} />
         <input type="hidden" name="direction" value={direction} />
-        <div className="grid grid-cols-2 gap-2">
-          <label className={label}>Date<Input name="entryDate" type="date" className={field} required defaultValue={entry.entryDate} /></label>
-          <label className={label}>Time<Input name="entryTime" type="time" className={field} required defaultValue={entry.entryTime} /></label>
-        </div>
-        <div className="mt-2 flex h-8 overflow-hidden rounded-full border border-[#d5dbe6] w-fit">
+        <div className="flex h-8 overflow-hidden rounded-full border border-[#d5dbe6] w-fit">
           <button type="button" aria-pressed={direction === "PAID"} onClick={() => setDirection("PAID")} className={`px-3 text-[11px] font-semibold ${direction === "PAID" ? "bg-[#f44336] text-white" : "bg-white text-[#647386]"}`}>Paid to partner</button>
           <button type="button" aria-pressed={direction === "RECEIVED"} onClick={() => setDirection("RECEIVED")} className={`px-3 text-[11px] font-semibold ${direction === "RECEIVED" ? "bg-[#16a34a] text-white" : "bg-white text-[#647386]"}`}>Received from partner</button>
         </div>

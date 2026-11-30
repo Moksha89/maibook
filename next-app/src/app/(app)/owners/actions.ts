@@ -10,6 +10,7 @@ import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/domain/normalization";
 import { recordOwnerShare } from "@/lib/services/owner-share-history";
+import { ownerEntrySchema, updateOwnerEntrySchema } from "@/lib/validation/owner-entry";
 import { transferSchema, updateTransferSchema } from "@/lib/validation/owner-transfer";
 
 const optionalCompany = z.string().uuid().or(z.literal(""));
@@ -19,8 +20,6 @@ const createSchema = z.object({ companyId: optionalCompany, percentage: share.op
 const updateSchema = z.object({ ownerId: z.string().uuid(), ...contact });
 const linkSchema = z.object({ ownerId: z.string().uuid(), companyId: z.string().uuid() });
 const assignSchema = linkSchema.extend({ percentage: share });
-const entrySchema = z.object({ ownerId: z.string().uuid(), entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date."), entryTime: z.string().regex(/^\d{2}:\d{2}$/, "Choose a time.").optional(), direction: z.enum(["PAID", "RECEIVED"]), amount: z.coerce.number({ message: "Enter an amount." }).positive("Amount must be more than 0.").max(1_000_000_000), remarks: z.string().trim().max(500).transform((v) => v.toUpperCase()) });
-const updateEntrySchema = entrySchema.extend({ entryId: z.string().uuid() });
 
 type OwnerAccess = { id: string; createdById: string | null; normalizedName: string; companyLinks: { companyId: string }[] };
 
@@ -202,31 +201,31 @@ export async function deleteOwnerAction(_: ActionState, formData: FormData): Pro
 
 export async function createOwnerEntryAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("owners.update");
-  const parsed = entrySchema.safeParse({ ownerId: formData.get("ownerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime") || undefined, direction: formData.get("direction"), amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
+  const parsed = ownerEntrySchema.safeParse({ ownerId: formData.get("ownerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), direction: formData.get("direction"), amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   const owner = await db.owner.findUnique({ where: { id: parsed.data.ownerId }, include: { companyLinks: true } });
   if (!owner) return { status: "error", message: "This owner no longer exists." };
   await requireOwnerAccess(owner);
   const session = await requireSession();
-  const entryDate = new Date(`${parsed.data.entryDate}T00:00:00Z`);
-  const postedAt = entryPostedAt(parsed.data.entryDate, parsed.data.entryTime);
+  const { entryDate, postedAt } = transferWhen(parsed.data.entryDate, parsed.data.entryTime);
   const entry = await db.ownerEntry.create({ data: { ownerId: owner.id, companyId: null, entryDate, direction: parsed.data.direction, amount: parsed.data.amount, remarks: parsed.data.remarks || null, createdById: session.userId, createdAt: postedAt } });
-  await audit(null, "owner.entry.create", owner.id, { newValues: { entryId: entry.id, direction: entry.direction, amount: parsed.data.amount, entryDate: parsed.data.entryDate, entryTime: parsed.data.entryTime } });
+  await audit(null, "owner.entry.create", owner.id, { newValues: { entryId: entry.id, direction: entry.direction, amount: parsed.data.amount, entryDate: entryDate.toISOString().slice(0, 10) } });
   revalidateOwnerAndCompany(owner.id, null);
   return { status: "success", message: parsed.data.direction === "PAID" ? "Payment to partner saved." : "Receipt from partner saved." };
 }
 
 export async function updateOwnerEntryAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("owners.update");
-  const parsed = updateEntrySchema.safeParse({ entryId: formData.get("entryId"), ownerId: formData.get("ownerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime") || undefined, direction: formData.get("direction"), amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
+  const parsed = updateOwnerEntrySchema.safeParse({ entryId: formData.get("entryId"), ownerId: formData.get("ownerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), direction: formData.get("direction"), amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   const existing = await db.ownerEntry.findUnique({ where: { id: parsed.data.entryId }, include: { owner: { include: { companyLinks: true } } } });
   if (!existing || existing.deletedAt) return { status: "error", message: "This entry no longer exists." };
   if (existing.ownerId !== parsed.data.ownerId) return { status: "error", message: "This entry no longer exists." };
   if (existing.direction === "TRANSFER_OUT" || existing.direction === "TRANSFER_IN") return { status: "error", message: "Edit this transfer from the transfer form." };
   await requireOwnerAccess(existing.owner);
-  const entryDate = new Date(`${parsed.data.entryDate}T00:00:00Z`);
-  const postedAt = entryPostedAt(parsed.data.entryDate, parsed.data.entryTime);
+  const { entryDate, postedAt } = parsed.data.entryDate
+    ? transferWhen(parsed.data.entryDate, parsed.data.entryTime)
+    : { entryDate: existing.entryDate, postedAt: existing.createdAt };
   await db.$transaction(async (tx) => {
     if (existing.companyId) await applyShareholderPayment(tx, { ownerName: existing.owner.name, companyId: existing.companyId, entryId: existing.id, direction: existing.direction === "RECEIVED" ? "RECEIVED" : "PAID", amount: existing.amount, entryDate: existing.entryDate, remarks: existing.remarks, reverse: true });
     await tx.ownerEntry.update({ where: { id: existing.id }, data: { companyId: null, entryDate, direction: parsed.data.direction, amount: parsed.data.amount, remarks: parsed.data.remarks || null, createdAt: postedAt } });

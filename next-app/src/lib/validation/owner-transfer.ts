@@ -1,15 +1,5 @@
 import { z } from "zod";
-import { optionalUpperRemarks } from "./common";
-
-/** FormData.get() returns null when a field is omitted; optional strings must accept that. */
-const optionalDay = z.preprocess(
-  (value) => (value == null || value === "" ? undefined : value),
-  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").optional(),
-);
-const optionalTime = z.preprocess(
-  (value) => (value == null || value === "" ? undefined : value),
-  z.string().regex(/^\d{2}:\d{2}$/, "Choose a time.").optional(),
-);
+import { optionalDay, optionalTime, optionalUpperRemarks } from "./common";
 
 export const transferSchema = z.object({
   fromOwnerId: z.string().uuid(),

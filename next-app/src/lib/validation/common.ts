@@ -69,3 +69,14 @@ export const SUM_TOLERANCE = 0.005;
 const uuidSchema = z.string().uuid();
 /** Route params are UUIDs; anything else is a 404, never a database error. */
 export const isUuid = (value: unknown): value is string => uuidSchema.safeParse(value).success;
+
+/** FormData.get() returns null when a field is omitted; optional strings must accept that. */
+export const optionalDay = z.preprocess(
+  (value) => (value == null || value === "" ? undefined : value),
+  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").optional(),
+);
+export const optionalTime = z.preprocess(
+  (value) => (value == null || value === "" ? undefined : value),
+  z.string().regex(/^\d{2}:\d{2}$/, "Choose a time.").optional(),
+);
+
