@@ -36,21 +36,15 @@ describe("company settling report", () => {
   });
 
   describe("Self company: Agent [ID] cell", () => {
-    it("current holder: plain Agent [ID]", () => {
-      expect(selfAgentIdCell("COMP", "BST77701", null)).toEqual({ text: "COMP [BST77701]", parts: [{ text: "COMP [" }, { text: "BST77701", red: false }, { text: "]" }] });
-    });
-    it("ID moved away: the old owner stays, ID red, new agent after an arrow", () => {
-      const cell = selfAgentIdCell("PV", "BST77701", { unassigned: true, newAgentNames: ["COMP"] });
-      expect(cell.text).toBe("PV [BST77701] → COMP");
-      expect(cell.parts.filter((part) => part.red).map((part) => part.text)).toEqual(["BST77701"]);
-    });
-    it("unassigned with nobody new: red ID, no arrow", () => {
-      expect(selfAgentIdCell("PV", "BST77701", { unassigned: true, newAgentNames: [] }).text).toBe("PV [BST77701]");
+    it("names the agent stored on the entry with the ID in brackets, no new-holder name", () => {
+      expect(selfAgentIdCell("PV", "BST77701")).toBe("PV [BST77701]");
+      expect(selfAgentIdCell("COMP", "BST77701")).toBe("COMP [BST77701]");
     });
     it("CSV carries the label through csvCell", () => {
-      const csv = settingReportCsv({ ...report, settlements: { columns: ["Date", "Agent [ID]"], rows: [["30th NOV 2026 10:00", "PV [BST77701] → COMP"], ["x", "=EVIL [ID]"]] } });
+      const csv = settingReportCsv({ ...report, settlements: { columns: ["Date", "Agent [ID]"], rows: [["30th NOV 2026 10:00", "PV [BST77701]"], ["x", "=EVIL [ID]"]] } });
       expect(csv).toContain('"Date","Agent [ID]"');
-      expect(csv).toContain('"PV [BST77701] → COMP"');
+      expect(csv).toContain('"PV [BST77701]"');
+      expect(csv).not.toContain("→");
       expect(csv).toContain('"\'=EVIL [ID]"');
     });
   });

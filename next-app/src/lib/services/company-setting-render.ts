@@ -4,7 +4,7 @@ import PDFDocument from "pdfkit";
 import sharp from "sharp";
 import path from "node:path";
 
-import { SETTING_COLORS as C, SETTING_UNASSIGNED_RED, settingAmount, settingReportSvg, type SettingBalance, type SettingReport } from "@/lib/services/company-setting-report";
+import { SETTING_COLORS as C, settingAmount, settingReportSvg, type SettingBalance, type SettingReport } from "@/lib/services/company-setting-report";
 
 export async function renderSettingPng(report: SettingReport) {
   return sharp(Buffer.from(settingReportSvg(report))).png().toBuffer();
@@ -59,20 +59,7 @@ export async function renderSettingPdf(report: SettingReport) {
     y += rowH;
   }
 
-  const { columns, rows, rich } = report.settlements;
-  // A styled cell (Self "Agent [ID]"): border/fill as usual, then the parts drawn side by side, centred, the unassigned ID in red.
-  const richCell = (x: number, y: number, w: number, parts: { text: string; red?: boolean }[], h: number, size: number) => {
-    doc.lineWidth(0.8).rect(x, y, w, h).fillAndStroke("#ffffff", C.border);
-    doc.font("Helvetica").fontSize(size);
-    const total = parts.reduce((sum, part) => sum + doc.widthOfString(part.text), 0);
-    let px = Math.max(x + 3, x + (w - total) / 2);
-    for (const part of parts) {
-      const room = x + w - 3 - px;
-      if (room <= 0) break;
-      doc.fillColor(part.red ? SETTING_UNASSIGNED_RED : C.text).text(part.text, px, y + (h - size) / 2 - 1, { width: room, height: size + 2, lineBreak: false, ellipsis: true });
-      px += doc.widthOfString(part.text);
-    }
-  };
+  const { columns, rows } = report.settlements;
   if (rows.length) {
     doc.addPage({ size: "A4", layout: "landscape", margin: 32 });
     const width = doc.page.width - 64, limit = doc.page.height - 40;
@@ -83,10 +70,9 @@ export async function renderSettingPdf(report: SettingReport) {
     const head = (top: number) => { columns.forEach((name, i) => cell(offsets[i], top, widths[i], name, C.header, C.text, 16, 8, true)); return top + 16; };
     doc.fillColor(C.title).font("Helvetica").fontSize(13).text(`${report.title} · Settlements`, 32, 32, bold(C.title, 0.5));
     let top = head(56);
-    for (const [rowIndex, row] of rows.entries()) {
+    for (const row of rows) {
       if (top + 16 > limit) { doc.addPage({ size: "A4", layout: "landscape", margin: 32 }); top = head(32); }
-      const styled = rich?.[rowIndex];
-      row.forEach((value, i) => styled && styled.index === i ? richCell(offsets[i], top, widths[i], styled.parts, 16, 7.5) : cell(offsets[i], top, widths[i], value, "#ffffff", C.text, 16, 7.5));
+      row.forEach((value, i) => cell(offsets[i], top, widths[i], value, "#ffffff", C.text, 16, 7.5));
       top += 16;
     }
   }

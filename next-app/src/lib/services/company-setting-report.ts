@@ -4,26 +4,11 @@ import { csvCell } from "@/lib/csv";
 
 export type SettingBalance = { name: string; balance: number };
 export type SettingSides = { left: SettingBalance[]; right: SettingBalance[]; leftTotal: number; rightTotal: number };
-/** A piece of a styled report cell; red marks an ID that was unassigned from the row's agent (Self companies). */
-export type SettingTextPart = { text: string; red?: boolean };
-/**
- * settlements.rich (optional, parallel to rows): for a row, which cell has styled parts. The plain text in rows stays the source of truth
- * (CSV uses it); the PDF draws the parts so the ID can be red.
- */
-export type SettingReport = { title: string; date: string; sides: SettingSides; settlements: { columns: string[]; rows: string[][]; rich?: ({ index: number; parts: SettingTextPart[] } | null)[] } };
+export type SettingReport = { title: string; date: string; sides: SettingSides; settlements: { columns: string[]; rows: string[][] } };
 
-/** Red used for an unassigned ID in the settling report (same red as the app's negative balances). */
-export const SETTING_UNASSIGNED_RED = "#d92d20";
-
-/**
- * Self company settling report "Agent [ID]" cell for one settlement: the agent who owned the entry with the ID in brackets.
- * When the ID was unassigned from that agent the ID part is red, and when it now belongs to someone else that is appended
- * as "→ NEW AGENT", e.g. "PV [BST77701] → COMP" (kept outside the brackets so the owner and the ID stay unambiguous).
- */
-export function selfAgentIdCell(agentName: string, identifierName: string, state: { unassigned: true; newAgentNames: string[] } | null): { text: string; parts: SettingTextPart[] } {
-  const parts: SettingTextPart[] = [{ text: `${agentName} [` }, { text: identifierName, red: Boolean(state) }, { text: "]" }];
-  if (state?.newAgentNames.length) parts.push({ text: ` → ${state.newAgentNames.join(", ")}` });
-  return { text: parts.map((part) => part.text).join(""), parts };
+/** Self company settling report "Agent [ID]" cell: the agent who owned the entry (the settlement's stored agent) with the ID in brackets, e.g. "PV [BST77701]". */
+export function selfAgentIdCell(agentName: string, identifierName: string) {
+  return `${agentName} [${identifierName}]`;
 }
 
 /** Colours read from the user's sample PDF (rows, borders, title); total rows per the user: dark violet (left), light red (right). */
