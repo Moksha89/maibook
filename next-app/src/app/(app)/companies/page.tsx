@@ -57,7 +57,7 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader title="Companies" actions={<><ViewToggle section="companies" view={view} />{canCreate ? <FormModal trigger="Add company" title="Create company"><CompanyForm /></FormModal> : null}</>} />
-      <EntryScopeTabs pathname="/companies" params={{ q, view }} deleted={showDeleted} />
+      <EntryScopeTabs pathname="/companies" params={{ q, view }} deleted={showDeleted} allLabel="All companies" />
       {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted companies</h2><FilterForm className="flex items-center gap-1.5"><input type="hidden" name="deleted" value="1" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm></div><DeletedRecords title="Deleted companies" rows={pagedDeleted.rows.map((company) => ({ id: company.id, name: company.name, detail: company.notes, deletedAt: company.deletedAt, deletedById: company.deletedById }))} /><Pagination pathname="/companies" params={{ q, view, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : (
       view === "grid" ? (
       <section>
