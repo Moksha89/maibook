@@ -18,14 +18,19 @@ import { ExpandingSearch } from "@/components/ui/expanding-search";
 import { DeletedRecords } from "@/components/ui/deleted-records";
 import { pageRows } from "@/lib/paging";
 import { LinkButton } from "@/components/ui/button";
-import { balanceTone, stamp } from "@/lib/format";
+import { balanceTone } from "@/lib/format";
+import { ViewToggle } from "@/components/ui/view-toggle";
+import { directoryView } from "@/lib/view-preference";
+import { buttonClass } from "@/components/ui/button";
+import { FileImage, FileSpreadsheet, FileText } from "lucide-react";
 
 export const metadata: Metadata = { title: "Companies" };
 
-export default async function CompaniesPage({ searchParams }: { searchParams: Promise<{ q?: string; deleted?: string; page?: string }> }) {
+export default async function CompaniesPage({ searchParams }: { searchParams: Promise<{ q?: string; deleted?: string; page?: string; view?: string }> }) {
   await requirePermission("companies.read");
   const session = await requireSession();
-  const { q = "", deleted, page } = await searchParams;
+  const { q = "", deleted, page, view: requestedView } = await searchParams;
+  const view = await directoryView("companies", requestedView);
   const showDeleted = deleted === "1";
   const superAdmin = session.user.roles.some(({ role }) => role.key === "superadmin");
   const [canCreate, canUpdate, canDelete, companies] = await Promise.all([hasPermission("companies.create"), hasPermission("companies.update"), hasPermission("companies.delete"), db.company.findMany({
@@ -39,29 +44,45 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   })]);
   const balanceRows = await db.companyAgent.groupBy({ by: ["companyId"], where: { companyId: { in: companies.map((company) => company.id) }, removedAt: null }, _sum: { currentBalance: true } });
   const balances = new Map(balanceRows.map((row) => [row.companyId, Number(row._sum.currentBalance ?? 0)]));
+  const companyIds = companies.map((company) => company.id);
+  const groupRows = await db.uplineGroup.findMany({ where: { OR: [{ companyId: { in: companyIds } }, { members: { some: { upline: { companyId: { in: companyIds } } } } }] }, select: { name: true, companyId: true, members: { select: { upline: { select: { companyId: true } } } } }, orderBy: { name: "asc" } });
+  const groupsOf = (companyId: string) => groupRows.filter((group) => group.companyId === companyId || group.members.some((member) => member.upline.companyId === companyId)).map((group) => group.name).join(", ") || "-";
+  const reportIcon = buttonClass({ variant: "secondary", size: "xs", iconOnly: true });
+  const reportLinks = (company: { id: string; name: string }) => (["png", "pdf", "csv"] as const).map((format) => { const Icon = format === "png" ? FileImage : format === "pdf" ? FileText : FileSpreadsheet; const label = `${company.name} report ${format.toUpperCase()}`; return <a key={format} href={`/api/companies/${company.id}/report?format=${format}`} download aria-label={label} title={label} className={reportIcon}><Icon className="size-3.5" strokeWidth={1.75} /></a>; });
+  const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
+  type Row = (typeof companies)[number];
+  const actions = (company: Row) => <div className="flex flex-wrap justify-end gap-1"><LinkButton href={`/companies/${company.id}`} size="xs" iconOnly variant="secondary">Open</LinkButton>{canUpdate ? <FormModal compact trigger="Edit" title={`Edit ${company.name}`}><EditCompanyForm company={{ id: company.id, name: company.name, code: company.code, notes: company.notes, createdAt: `${company.createdAt.getFullYear()}-${String(company.createdAt.getMonth() + 1).padStart(2, "0")}-${String(company.createdAt.getDate()).padStart(2, "0")}` }} /></FormModal> : null}{reportLinks(company)}{canUpdate ? <ActionButton action={setCompanyStatusAction} fields={{ companyId: company.id, status: company.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={company.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{canDelete ? <ActionButton action={deleteCompanyAction} fields={{ companyId: company.id }} label="Remove" danger confirmMessage={`Remove ${company.name}? This cannot be undone.`} /> : null}</div>;
   const pagedCompanies = pageRows(companies, page);
   const deletedCompanies = showDeleted ? await db.company.findMany({ where: { deletedAt: { not: null }, ...(superAdmin ? {} : { userAccess: { some: { userId: session.userId } } }), ...(q.trim() ? { name: { contains: q.trim(), mode: "insensitive" as const } } : {}) }, select: { id: true, name: true, notes: true, deletedAt: true, deletedById: true }, orderBy: { deletedAt: "desc" } }) : [];
   const pagedDeleted = pageRows(deletedCompanies, page);
 
   return (
     <>
-      <PageHeader title="Companies" actions={canCreate ? <FormModal trigger="Add company" title="Create company"><CompanyForm /></FormModal> : null} />
-      <EntryScopeTabs pathname="/companies" params={{ q }} deleted={showDeleted} />
-      {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted companies</h2><FilterForm className="flex items-center gap-1.5"><input type="hidden" name="deleted" value="1" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm></div><DeletedRecords title="Deleted companies" rows={pagedDeleted.rows.map((company) => ({ id: company.id, name: company.name, detail: company.notes, deletedAt: company.deletedAt, deletedById: company.deletedById }))} /><Pagination pathname="/companies" params={{ q, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : (
+      <PageHeader title="Companies" actions={<><ViewToggle section="companies" view={view} />{canCreate ? <FormModal trigger="Add company" title="Create company"><CompanyForm /></FormModal> : null}</>} />
+      <EntryScopeTabs pathname="/companies" params={{ q, view }} deleted={showDeleted} />
+      {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted companies</h2><FilterForm className="flex items-center gap-1.5"><input type="hidden" name="deleted" value="1" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm></div><DeletedRecords title="Deleted companies" rows={pagedDeleted.rows.map((company) => ({ id: company.id, name: company.name, detail: company.notes, deletedAt: company.deletedAt, deletedById: company.deletedById }))} /><Pagination pathname="/companies" params={{ q, view, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : (
+      view === "grid" ? (
+      <section>
+        <div className="mb-2 flex justify-end"><FilterForm className="flex items-center gap-1.5"><input type="hidden" name="view" value="grid" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm></div>
+        {!companies.length ? <p className="rounded-lg border bg-white px-3 py-8 text-center text-xs text-[#647386]">No companies match this view.</p> : <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{pagedCompanies.rows.map((company) => { const balance = balances.get(company.id) ?? 0; return <div key={company.id} className="flex flex-col rounded-lg border bg-white p-3 text-xs"><div className="flex items-start justify-between gap-2"><Link prefetch={false} href={`/companies/${company.id}`} className="truncate text-sm font-bold text-[#0d1a2c] hover:text-[#2196f3]">{company.name}</Link><StatusBadge tone={company.status === "ACTIVE" ? "success" : "neutral"}>{company.status}</StatusBadge></div><p className="mt-1 truncate text-[#647386]">{groupsOf(company.id)}</p><div className="mt-1.5 flex items-center justify-between font-mono"><span className="text-[#647386]">{company._count.identifiers} IDs · {company._count.agents} agents</span><span className={balanceTone(balance)}>{money(balance)}</span></div><div className="mt-2 border-t pt-2">{actions(company)}</div></div>; })}</div>}
+        <div className="mt-2 overflow-hidden rounded-lg border bg-white"><Pagination pathname="/companies" params={{ q, view }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} /></div>
+      </section>
+      ) : (
       <section className="overflow-hidden rounded-lg border bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
           <h2 className="text-sm font-bold">Company directory</h2>
-          <FilterForm className="flex items-center gap-1.5"><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm>
+          <FilterForm className="flex items-center gap-1.5"><input type="hidden" name="view" value="list" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1000px] text-left text-xs">
-            <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">Company</th><th className="px-3 py-2">Created</th><th className="px-3 py-2">Code</th><th className="px-3 py-2">Currency</th><th className="px-3 py-2 text-right">Agents</th><th className="px-3 py-2 text-right">IDs</th><th className="px-3 py-2 text-right">Entries</th><th className="px-3 py-2 text-right">Agent balance</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Actions</th></tr></thead>
-            <tbody>{pagedCompanies.rows.map((company) => <tr key={company.id} className="border-t hover:bg-[#fafbfc]"><td className="px-3 py-2 font-semibold"><Link prefetch={false} href={`/companies/${company.id}`} className="text-[#8a6012] hover:underline">{company.name}</Link>{company.contactPhone || company.contactEmail ? <div className="text-[10px] font-normal text-[#647386]">{[company.contactPhone, company.contactEmail].filter(Boolean).join(" · ")}</div> : null}</td><td className="whitespace-nowrap px-3 py-2 text-[#647386]">{stamp(company.createdAt)}</td><td className="px-3 py-2 font-mono text-[11px]">{company.code ?? "-"}</td><td className="px-3 py-2">{company.currency}</td><td className="px-3 py-2 text-right font-mono">{company._count.agents}</td><td className="px-3 py-2 text-right font-mono">{company._count.identifiers}</td><td className="px-3 py-2 text-right font-mono">{company._count.ledgerEntries}</td><td className={`px-3 py-2 text-right font-mono ${balanceTone(balances.get(company.id) ?? 0)}`}>{(balances.get(company.id) ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0, signDisplay: "negative" })}</td><td className="px-3 py-2"><StatusBadge tone={company.status === "ACTIVE" ? "success" : "neutral"}>{company.status}</StatusBadge></td><td className="px-3 py-2"><div className="flex justify-end gap-1"><LinkButton href={`/companies/${company.id}`} size="xs" iconOnly variant="secondary">Open</LinkButton>{canUpdate ? <FormModal compact trigger="Edit" title={`Edit ${company.name}`}><EditCompanyForm company={{ id: company.id, name: company.name, code: company.code, notes: company.notes, createdAt: `${company.createdAt.getFullYear()}-${String(company.createdAt.getMonth() + 1).padStart(2, "0")}-${String(company.createdAt.getDate()).padStart(2, "0")}` }} /></FormModal> : null}{canUpdate ? <ActionButton action={setCompanyStatusAction} fields={{ companyId: company.id, status: company.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={company.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{canDelete ? <ActionButton action={deleteCompanyAction} fields={{ companyId: company.id }} label="Remove" danger confirmMessage={`Remove ${company.name}? This cannot be undone.`} /> : null}</div></td></tr>)}</tbody>
+          <table className="w-full min-w-[900px] text-left text-xs">
+            <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">Company</th><th className="px-3 py-2 text-right">IDs</th><th className="px-3 py-2 text-right">Agents</th><th className="px-3 py-2">Upline groups</th><th className="px-3 py-2 text-right">Closing balance</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Actions</th></tr></thead>
+            <tbody>{pagedCompanies.rows.map((company) => { const balance = balances.get(company.id) ?? 0; return <tr key={company.id} className="border-t hover:bg-[#fafbfc]"><td className="px-3 py-2 font-semibold"><Link prefetch={false} href={`/companies/${company.id}`} className="text-[#8a6012] hover:underline">{company.name}</Link></td><td className="px-3 py-2 text-right font-mono">{company._count.identifiers}</td><td className="px-3 py-2 text-right font-mono">{company._count.agents}</td><td className="px-3 py-2">{groupsOf(company.id)}</td><td className={`px-3 py-2 text-right font-mono ${balanceTone(balance)}`}>{money(balance)}</td><td className="px-3 py-2"><StatusBadge tone={company.status === "ACTIVE" ? "success" : "neutral"}>{company.status}</StatusBadge></td><td className="px-3 py-2">{actions(company)}</td></tr>; })}</tbody>
           </table>
         </div>
         {!companies.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No companies match this view.</p> : null}
-        <Pagination pathname="/companies" params={{ q }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} />
+        <Pagination pathname="/companies" params={{ q, view }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} />
       </section>
+      )
       )}
     </>
   );
