@@ -1,13 +1,13 @@
 import os,subprocess,uuid
 from playwright.sync_api import sync_playwright
 BASE="http://localhost:3200"; tag=uuid.uuid4().hex[:4]
-Q=lambda s:subprocess.check_output(["psql","postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev","-Atc",s]).decode().strip()
+Q=lambda s:subprocess.check_output(["psql",os.environ["E2E_DATABASE_URL"],"-Atc",s]).decode().strip()
 subprocess.run(["bash","e2e/localclean.sh"]); ok=[];bad=[]
 def check(n,c,x=""): (ok if c else bad).append(n); print(("PASS " if c else "FAIL ")+n,x)
 with sync_playwright() as p:
     b=p.chromium.launch(headless=True,channel="chrome",args=["--no-sandbox"]); ctx=b.new_context(viewport={"width":1366,"height":900}); pg=ctx.new_page(); dlg=pg.locator("[role=dialog]")
     errs=[]; pg.on("pageerror",lambda e: errs.append(str(e)[:120]))
-    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]","***REMOVED***"); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard")
+    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]",os.environ["PW"]); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard")
     pg.on("dialog",lambda d:d.accept())
     for path,table,col,key in [("/companies","companies","name","Edit"),("/agents","agents","name","Edit")]:
         # create

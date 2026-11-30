@@ -17,7 +17,7 @@ def fill(d,t,label=""):
             if ty=="number": el.fill("5")
             elif ty=="tel" or "phone" in nm.lower() or "mobile" in nm.lower(): el.fill("9876543210")
             elif ty=="email": el.fill(f"t{tag}@example.com")
-            elif ty=="password": el.fill("***REMOVED***")
+            elif ty=="password": el.fill(os.environ["PW"])
             elif ty=="date": el.fill("2026-11-20")
             else: el.fill(f"{t}{tag}"[:30])
         except Exception as e: pass

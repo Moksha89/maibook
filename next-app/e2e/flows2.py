@@ -1,7 +1,7 @@
 import os,subprocess,uuid
 from playwright.sync_api import sync_playwright
 BASE="http://localhost:3200"; tag=uuid.uuid4().hex[:4]
-def Q(s): return subprocess.check_output(["psql","postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev","-Atc",s]).decode().strip()
+def Q(s): return subprocess.check_output(["psql",os.environ["E2E_DATABASE_URL"],"-Atc",s]).decode().strip()
 subprocess.run(["bash","e2e/localclean.sh"]); ok=[];bad=[]
 def check(n,c,x=""): (ok if c else bad).append(n); print(("PASS " if c else "FAIL ")+n,x)
 cn=f"Flow{tag}"
@@ -13,7 +13,7 @@ for a in ("A1","A2"):
 with sync_playwright() as p:
     b=p.chromium.launch(headless=True,channel="chrome",args=["--no-sandbox"]); ctx=b.new_context(viewport={"width":1366,"height":900}); pg=ctx.new_page(); dlg=pg.locator("[role=dialog]")
     errs=[]; pg.on("pageerror",lambda e: errs.append(str(e)[:120])); pg.on("dialog",lambda d:d.accept())
-    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]","***REMOVED***"); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard")
+    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]",os.environ["PW"]); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard")
     def open_(path,btn): pg.goto(BASE+path); pg.wait_for_timeout(500); pg.get_by_role("button",name=btn,exact=True).first.click(); dlg.first.wait_for(); pg.wait_for_timeout(300); return dlg.first
     def sub(d,name=None): pg.wait_for_timeout(400); (d.get_by_role("button",name=name,exact=True) if name else d.locator("button[type=submit]").last).click(); pg.wait_for_timeout(1800)
     bal=lambda a: Q(f"select current_balance from company_agents ca join agents g on g.id=ca.agent_id where g.name='{a}{tag}'")
@@ -56,7 +56,7 @@ with sync_playwright() as p:
     row.get_by_role("button",name="Remove",exact=True).first.click(); pg.wait_for_timeout(1500)
     check("ID with settlements cannot be removed (rule: deactivate instead)", Q(f"select deleted_at is not null from agent_ids where value='ID-{tag}'")=="f")
     # user create / suspend / revoke
-    d=open_("/users","Add user"); d.locator("input[name=displayName]").fill(f"User {tag}"); d.locator("input[name=username]").fill(f"u{tag}"); d.locator("input[name=email]").fill(f"u{tag}@example.com"); d.locator("input[name=phone]").fill("9"+str(int(tag,16)).zfill(9)[-9:]); d.locator("input[name=password]").fill("***REMOVED***")
+    d=open_("/users","Add user"); d.locator("input[name=displayName]").fill(f"User {tag}"); d.locator("input[name=username]").fill(f"u{tag}"); d.locator("input[name=email]").fill(f"u{tag}@example.com"); d.locator("input[name=phone]").fill("9"+str(int(tag,16)).zfill(9)[-9:]); d.locator("input[name=password]").fill(os.environ["PW"])
     d.locator("select[name=roleId]").select_option(index=1)
     sub(d,"Create user"); check("user created", Q(f"select count(*) from users where username='u{tag}'")=="1" and dlg.count()==0, d.inner_text()[-120:] if dlg.count() else "")
     pg.goto(BASE+"/users"); pg.wait_for_timeout(700)

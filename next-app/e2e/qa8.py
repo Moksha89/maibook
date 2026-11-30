@@ -1,7 +1,7 @@
 import os,re,subprocess,json
 from playwright.sync_api import sync_playwright
 BASE=os.environ["BASE"]
-DB="postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev"
+DB=os.environ["E2E_DATABASE_URL"]
 def sql(q): return subprocess.check_output(["psql",DB,"-Atc",q]).decode().strip()
 ok=[];bad=[]
 def check(name,cond,extra=""):

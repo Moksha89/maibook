@@ -9,7 +9,7 @@ JS="""(path)=>new Promise(res=>{const m=document.querySelector('main')||document
  const chk=()=>{const n=performance.now()-t0; if(last!==null&&n-last>600){obs.disconnect();res({first,last,url:location.pathname});} else if(n>8000){obs.disconnect();res({first,last,url:location.pathname,timeout:true})} else setTimeout(chk,100)};setTimeout(chk,100)})"""
 with sync_playwright() as p:
     b=p.chromium.launch(headless=True,channel="chrome",args=["--no-sandbox"]); ctx=b.new_context(viewport={"width":1366,"height":900}); pg=ctx.new_page()
-    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]","***REMOVED***"); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard"); pg.wait_for_load_state("networkidle"); pg.wait_for_timeout(2500)
+    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]",os.environ["PW"]); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard"); pg.wait_for_load_state("networkidle"); pg.wait_for_timeout(2500)
     out={}
     for rnd in (1,2):
         for path in PAGES:

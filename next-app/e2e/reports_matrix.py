@@ -1,13 +1,13 @@
 import os,subprocess
 from playwright.sync_api import sync_playwright
 BASE="http://localhost:3200"
-Q=lambda s:subprocess.check_output(["psql","postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev","-Atc",s]).decode().strip()
+Q=lambda s:subprocess.check_output(["psql",os.environ["E2E_DATABASE_URL"],"-Atc",s]).decode().strip()
 subprocess.run(["bash","e2e/localclean.sh"])
 types=["Company ledger","Agent ledger","Settlements","Profit distribution","Upline entries","Agent balance summary"]
 fmts=["PDF","PNG image","CSV","Text","Print view"]; ok=bad=0
 with sync_playwright() as p:
     b=p.chromium.launch(headless=True,channel="chrome",args=["--no-sandbox"]); ctx=b.new_context(viewport={"width":1366,"height":900}); pg=ctx.new_page()
-    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]","***REMOVED***"); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard")
+    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]",os.environ["PW"]); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard")
     for t in types:
         for f in fmts:
             pg.goto(BASE+"/reports"); pg.wait_for_timeout(500)

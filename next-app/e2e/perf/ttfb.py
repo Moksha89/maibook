@@ -5,7 +5,7 @@ subprocess.run(["bash","/tmp/localclean.sh"])
 PAGES=["/dashboard","/companies","/agents","/ledger","/identifiers","/settlements","/reports","/whatsapp","/owners","/audit","/users","/settings"]
 with sync_playwright() as p:
     b=p.chromium.launch(headless=True,channel="chrome",args=["--no-sandbox"]); ctx=b.new_context(); pg=ctx.new_page()
-    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]","***REMOVED***"); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard"); pg.wait_for_load_state("networkidle")
+    pg.goto(BASE+"/login"); pg.fill("input[name=identifier]","9182982174"); pg.fill("input[name=password]",os.environ["PW"]); pg.click("button[type=submit]"); pg.wait_for_url("**/dashboard"); pg.wait_for_load_state("networkidle")
     rq=ctx.request
     for path in PAGES:
         ts=[]

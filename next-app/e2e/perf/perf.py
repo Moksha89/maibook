@@ -1,6 +1,6 @@
 import os,sys,json,time,subprocess
 from playwright.sync_api import sync_playwright
-BASE=os.environ.get("BASE","http://localhost:3200"); PW=os.environ.get("PW","***REMOVED***"); THROTTLE=os.environ.get("THROTTLE","0")=="1"; AUTH=os.environ.get("AUTH","1")=="1"
+BASE=os.environ.get("BASE","http://localhost:3200"); PW=os.environ["PW"]; THROTTLE=os.environ.get("THROTTLE","0")=="1"; AUTH=os.environ.get("AUTH","1")=="1"
 if BASE.startswith("http://localhost"): subprocess.run(["bash","/tmp/localclean.sh"])
 PAGES=["/dashboard","/companies","/agents","/ledger","/identifiers","/settlements","/reports","/whatsapp","/owners","/audit"]
 INIT="""

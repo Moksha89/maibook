@@ -1,7 +1,7 @@
 import os,sys,time,json,subprocess
 from playwright.sync_api import sync_playwright
 BASE=os.environ.get("BASE","http://localhost:3200"); PW=os.environ["PW"]
-Q=lambda s:subprocess.check_output(["psql","postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev","-Atc",s]).decode().strip()
+Q=lambda s:subprocess.check_output(["psql",os.environ["E2E_DATABASE_URL"],"-Atc",s]).decode().strip()
 subprocess.run(["bash","e2e/localclean.sh"])
 cid=Q("select id from companies order by created_at limit 1"); aid=Q("select id from agents order by created_at limit 1")
 extra=[f"/companies/{cid}",f"/companies/{cid}?tab=shareholders",f"/companies/{cid}?tab=upline",f"/companies/{cid}?tab=agents",f"/agents/{aid}",f"/ledger?companyId={cid}",f"/upline-groups?companyId={cid}"]

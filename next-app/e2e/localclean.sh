@@ -1,1 +1,1 @@
-psql postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev -q -c "delete from sessions; delete from device_registrations;"
+psql "$E2E_DATABASE_URL" -q -c "delete from sessions; delete from device_registrations;"

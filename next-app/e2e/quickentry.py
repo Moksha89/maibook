@@ -1,8 +1,8 @@
 """Quick-entry row (MyBook Advance layout): company workspace Entries tab and /ledger. Local DB only."""
 import os, subprocess, uuid
 from playwright.sync_api import sync_playwright
-BASE = os.environ.get("BASE", "http://localhost:3200"); PW = os.environ.get("PW", "***REMOVED***"); tag = uuid.uuid4().hex[:4]
-Q = lambda s: subprocess.check_output(["psql", "postgresql://ibook_dev:***REMOVED***@localhost:5432/ibook_dev", "-Atc", s]).decode().strip()
+BASE = os.environ.get("BASE", "http://localhost:3200"); PW = os.environ["PW"]; tag = uuid.uuid4().hex[:4]
+Q = lambda s: subprocess.check_output(["psql", os.environ["E2E_DATABASE_URL"], "-Atc", s]).decode().strip()
 subprocess.run(["bash", "e2e/localclean.sh"]); ok = []; bad = []
 def check(n, c, x=""): (ok if c else bad).append(n); print(("PASS " if c else "FAIL ") + n, x)
 co = Q("select c.id||'|'||c.name from companies c join company_agents ca on ca.company_id=c.id and ca.removed_at is null where c.deleted_at is null and c.status='ACTIVE' group by c.id,c.name having count(*)>=2 limit 1").split("|")
