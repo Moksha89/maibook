@@ -163,7 +163,7 @@ export function DateRangePicker({ fromName, toName, defaultFrom = "", defaultTo 
     <span className={clsx("relative inline-flex", className)}>
       <input type="hidden" name={fromName} value={value.from} />
       <input type="hidden" name={toName} value={value.to} />
-      {required ? <input aria-hidden tabIndex={-1} required value={value.from && value.to ? "ok" : ""} onChange={() => undefined} className="pointer-events-none absolute inset-0 opacity-0" /> : null}
+      {required ? <input aria-hidden tabIndex={-1} required autoComplete="off" value={value.from && value.to ? "ok" : ""} onChange={() => undefined} className="pointer-events-none absolute inset-0 opacity-0" /> : null}
       <Button ref={triggerRef} type="button" variant="secondary" icon={CalendarDays} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${text}`} title={label} onClick={() => (open ? close() : openPicker())}>{text}</Button>
       {popover ? createPortal(popover, document.body) : null}
     </span>

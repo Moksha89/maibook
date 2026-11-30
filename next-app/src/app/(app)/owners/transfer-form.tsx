@@ -53,7 +53,7 @@ export function TransferForm({ partners, defaultFromId, entry }: {
 
   return (
     <FormModal compact={editing} size="sm" trigger={editing ? "Edit" : "Internal transfer"} title={editing ? "Edit transfer" : "Internal transfer"} triggerClassName={editing ? "!size-7 [&_svg]:!size-3.5" : undefined}>
-      <form action={action} className="text-xs">
+      <form autoComplete="off" action={action} className="text-xs">
         {entry ? <input type="hidden" name="entryId" value={entry.id} /> : null}
         <input type="hidden" name="fromOwnerId" value={ends.fromOwnerId} />
         <input type="hidden" name="toOwnerId" value={ends.toOwnerId} />

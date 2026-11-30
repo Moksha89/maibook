@@ -13,6 +13,7 @@ export function FilterForm({ children, ...props }: Omit<FormHTMLAttributes<HTMLF
   const [, startTransition] = useTransition();
   return (
     <form
+      autoComplete="off"
       {...props}
       onSubmit={(event) => {
         event.preventDefault();

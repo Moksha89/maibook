@@ -27,7 +27,7 @@ export function ExpenseForm({ companyId, options, expense }: { companyId: string
   useEffect(() => { if (state.status === "success" && !expense) formRef.current?.reset(); }, [state, expense]);
 
   return (
-    <form ref={formRef} action={action} aria-label={expense ? "Edit expense" : "Create expense"} className="rounded-lg border bg-white p-2 sm:p-3">
+    <form autoComplete="off" ref={formRef} action={action} aria-label={expense ? "Edit expense" : "Create expense"} className="rounded-lg border bg-white p-2 sm:p-3">
       <input type="hidden" name={expense ? "expenseId" : "companyId"} value={expense ? expense.id : companyId} />
       <div className="flex flex-wrap items-center gap-1.5 lg:flex-nowrap [&_[role=alert]]:hidden [&_.rounded-full]:!h-8 [&_.rounded-full]:!text-xs">
         <Input name="amount" type="number" aria-label="Amount" title="Amount" placeholder="Amount" min={0.01} step="0.01" defaultValue={expense?.amount} className="w-32 shrink-0" required />

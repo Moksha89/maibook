@@ -70,7 +70,7 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
   const after = owes(balanceAfter);
 
   return (
-    <form action={action} className="text-xs">
+    <form autoComplete="off" action={action} className="text-xs">
       <input type="hidden" name="idempotencyKey" value={state.data?.idempotencyKey ?? initialIdempotencyKey} />
       <div className="grid grid-cols-3" style={{ columnGap: 12, rowGap: 8 }}>
         <label className={modalLabel}>Company<Select name="companyId" className={modalField} value={companyId} onChange={(event) => { setCompanyId(event.target.value); setIdentifierId(""); setUplineId(""); }}>{companies.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</Select></label>

@@ -23,7 +23,7 @@ export function TransferForm({ companies, initialIdempotencyKey }: { companies: 
   const company = companies.find((option) => option.id === companyId);
 
   return (
-    <form action={action} className="rounded-lg border bg-white p-3">
+    <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3">
       <div className="mb-3 flex items-center gap-2"><ArrowRightLeft className="size-4 text-[#a97819]" /><h2 className="text-sm font-bold">Post agent transfer</h2></div>
       <input type="hidden" name="idempotencyKey" value={state.data?.idempotencyKey ?? initialIdempotencyKey} />
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">

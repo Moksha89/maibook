@@ -15,7 +15,7 @@ function Feedback({ state }: { state: ActionState }) { return state.message ? <p
 export function ProfileForm({ profile }: { profile: { displayName: string; email: string; phone: string } }) {
   const [state, action, pending] = useModalAction(updateProfileAction, {} as ActionState);
   return (
-    <form action={action} className="rounded-lg border bg-white p-3">
+    <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3">
       <h2 className="mb-3 text-sm font-bold">Profile</h2>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="text-xs font-bold text-[#0d1a2c]">Display name<Input name="displayName" className="mt-1" defaultValue={profile.displayName} required /></label>
@@ -31,10 +31,10 @@ export function ProfileForm({ profile }: { profile: { displayName: string; email
 export function ChangePasswordForm() {
   const [state, action, pending] = useModalAction(changePasswordAction, {} as ActionState);
   return (
-    <form action={action} className="rounded-lg border bg-white p-3">
+    <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3">
       <h2 className="mb-3 text-sm font-bold">Change password</h2>
       <div className="grid gap-2 sm:grid-cols-3">
-        <label className="text-xs font-bold text-[#0d1a2c]">Current password<Input name="currentPassword" type="password" autoComplete="current-password" className="mt-1" required /></label>
+        <label className="text-xs font-bold text-[#0d1a2c]">Current password<Input name="currentPassword" type="password" autoComplete="new-password" className="mt-1" required /></label>
         <label className="text-xs font-bold text-[#0d1a2c]">New password<Input name="newPassword" type="password" autoComplete="new-password" className="mt-1" required /></label>
         <label className="text-xs font-bold text-[#0d1a2c]">Confirm new password<Input name="confirmPassword" type="password" autoComplete="new-password" className="mt-1" required /></label>
       </div>

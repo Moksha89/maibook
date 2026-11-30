@@ -104,6 +104,7 @@ export function WhatsAppChat({
         <div className="bg-white px-3 py-2">
           <input
             type="search"
+            autoComplete="off"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search"
@@ -156,7 +157,7 @@ export function WhatsAppChat({
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 py-3" style={{ backgroundImage: "linear-gradient(#efeae2, #efeae2)" }}>
           {current ? (
-            <form action={loadEarlierMessagesAction} className="mb-2 flex justify-center">
+            <form autoComplete="off" action={loadEarlierMessagesAction} className="mb-2 flex justify-center">
               <input type="hidden" name="jid" value={current.jid} />
               <button type="submit" className="rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#00a884] shadow-sm">Load earlier messages</button>
             </form>

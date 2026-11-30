@@ -44,11 +44,11 @@ export function IdentifierSettlementBar({ companyId, identifierId, uplines }: { 
   }
 
   return (
-    <form onSubmit={submit} aria-label="Add settlement" className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 p-2 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur sm:px-3">
+    <form autoComplete="off" onSubmit={submit} aria-label="Add settlement" className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 p-2 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur sm:px-3">
       <div className="flex flex-wrap items-center gap-1.5 lg:flex-nowrap [&_[role=alert]]:hidden [&_.rounded-full]:!h-8 [&_.rounded-full]:!text-xs [&_.w-8]:!w-6 [&_.w-8_svg]:!size-3.5">
-        <input type="date" aria-label="Date" title="Date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} className={`${field} w-36 shrink-0`} required />
+        <input type="date" autoComplete="off" aria-label="Date" title="Date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} className={`${field} w-36 shrink-0`} required />
         <Input type="number" step="0.01" inputMode="decimal" icon={Coins} aria-label="Settlement amount" title="Settlement amount" value={amount} onChange={(event) => setAmount(event.target.value)} className="w-32 shrink-0" required />
-        <select aria-label="Upline" title="Upline" value={uplineId} onChange={(event) => setUplineId(event.target.value)} className={`${field} w-44 shrink-0`}><option value="">No upline</option>{uplines.map((upline) => <option key={upline.id} value={upline.id}>{upline.name} · {Number(upline.percentageRate)}%</option>)}</select>
+        <select aria-label="Upline" title="Upline" autoComplete="off" value={uplineId} onChange={(event) => setUplineId(event.target.value)} className={`${field} w-44 shrink-0`}><option value="">No upline</option>{uplines.map((upline) => <option key={upline.id} value={upline.id}>{upline.name} · {Number(upline.percentageRate)}%</option>)}</select>
         <Input icon={MessageSquare} aria-label="Remarks" title="Remarks" value={remarks} onChange={(event) => setRemarks(event.target.value.toUpperCase())} maxLength={500} className="min-w-0 flex-1 basis-32" />
         <div className="flex shrink-0 gap-1 [&_button]:!size-6 [&_button_svg]:!size-3">
           <Button type="submit" iconOnly icon={Check} aria-label="Post settlement" title="Post settlement" disabled={!valid || pending} className="!bg-[#ffc107] !text-[#111] !ring-0 hover:!brightness-110" />

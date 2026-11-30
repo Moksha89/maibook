@@ -21,7 +21,7 @@ async function uploadBackup(_: ActionState, formData: FormData): Promise<ActionS
 export function BackupUploadForm() {
   const [state, action, pending] = useModalAction(uploadBackup, {} as ActionState);
   return (
-    <form action={action} className="mb-3 rounded-lg border bg-white p-3">
+    <form autoComplete="off" action={action} className="mb-3 rounded-lg border bg-white p-3">
       <h2 className="mb-2 flex items-center gap-2 text-sm font-bold"><Upload className="size-4 text-[#a97819]" />Upload a backup archive</h2>
       <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <label className="text-xs font-bold text-[#0d1a2c]">Archive (.dump, pg_dump -Fc)<Input name="archive" type="file" accept=".dump,.backup" className="mt-1" required /></label>

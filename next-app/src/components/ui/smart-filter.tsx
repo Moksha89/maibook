@@ -88,7 +88,7 @@ export function SmartFilter({ fields, values, keep = {}, onApply, label = "Filte
         {active.length ? <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-[#3b5fd4] px-1 text-[9px] font-bold text-white">{active.length}</span> : null}
       </button>
       {open ? (
-        <form onSubmit={submit} className={`absolute top-8 z-40 w-[min(92vw,380px)] rounded-lg border bg-white p-3 text-left shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>
+        <form autoComplete="off" onSubmit={submit} className={`absolute top-8 z-40 w-[min(92vw,380px)] rounded-lg border bg-white p-3 text-left shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>
           <div className="max-h-[60vh] space-y-3 overflow-y-auto">
             {sections.map(([section, items]) => (
               <fieldset key={section || "main"} className="min-w-0">
@@ -98,7 +98,7 @@ export function SmartFilter({ fields, values, keep = {}, onApply, label = "Filte
                     <label key={field.name} className={`flex min-w-0 flex-col gap-0.5 ${field.wide || field.type === "search" ? "col-span-2" : ""}`}>
                       <span className="text-[11px] font-semibold text-[#3b4d63]">{field.label}</span>
                       {field.type === "select" ? (
-                        <select name={field.name} defaultValue={values[field.name] ?? ""} className={inputClass}><option value="">Any</option>{field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+                        <select name={field.name} defaultValue={values[field.name] ?? ""} autoComplete="off" className={inputClass}><option value="">Any</option>{field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
                       ) : (
                         <input name={field.name} type={field.type === "search" ? "search" : field.type === "text" ? "text" : field.type} step={field.type === "number" ? "any" : undefined} defaultValue={values[field.name] ?? ""} placeholder={field.placeholder} autoFocus={field.type === "search"} autoComplete="off" className={inputClass} />
                       )}

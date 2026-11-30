@@ -19,7 +19,7 @@ export interface EditableUser {
 export function EditUserForm({ user, roles, companies, modules }: { user: EditableUser; roles: { id: string; name: string }[]; companies: { id: string; name: string }[]; modules: string[] }) {
   const [state, action, pending] = useModalAction(updateUserAction, {} as ActionState);
   return (
-    <form action={action} className="rounded-lg border bg-white p-3">
+    <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3">
       <input type="hidden" name="userId" value={user.id} />
       
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
