@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { IBM_Plex_Mono, Instrument_Sans } from "next/font/google";
 import { EnterNavigation } from "@/components/ui/enter-navigation";
 import { SortableTables } from "@/components/ui/sortable-tables";
+import { TableFilters } from "@/components/ui/table-filters";
 import { Toaster } from "@/components/ui/toast";
 import { NavigationProgress } from "@/components/ui/nav-progress";
 import "./globals.css";
@@ -31,7 +32,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       lang="en"
       className={`${instrumentSans.variable} ${ibmPlexMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full"><Suspense fallback={null}><NavigationProgress /></Suspense><EnterNavigation /><Suspense fallback={null}><SortableTables /></Suspense>{children}<Toaster /></body>
+      <body className="min-h-full"><Suspense fallback={null}><NavigationProgress /></Suspense><EnterNavigation /><Suspense fallback={null}><SortableTables /></Suspense><TableFilters />{children}<Toaster /></body>
     </html>
   );
 }

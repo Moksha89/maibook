@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { FilterForm } from "@/components/ui/filter-form";
+import { SmartFilter } from "@/components/ui/smart-filter";
 import { Pagination } from "@/components/ui/pagination";
-import { ExpandingSearch } from "@/components/ui/expanding-search";
 import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { requirePermission } from "@/lib/auth/permissions";
@@ -39,10 +38,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       <section className="overflow-hidden rounded-lg border bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
           <h2 className="text-sm font-bold">Companies</h2>
-          <FilterForm className="flex items-center gap-1.5"><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm>
+          <SmartFilter values={q.trim() ? { q } : {}} fields={[{ name: "q", label: "Search", type: "search", placeholder: "Company name" }]} />
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-xs">
+          <table data-nofilter className="w-full min-w-[640px] text-left text-xs">
             <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">Company</th><th className="px-3 py-2 text-right">Entries</th><th className="px-3 py-2 text-right">Company profit</th><th className="px-3 py-2 text-right">Expenses</th><th className="px-3 py-2 text-right">Final PNL</th><th className="px-3 py-2 text-right">Actions</th></tr></thead>
             <tbody>{paged.rows.map((company) => { const row = pnl.get(company.id)!; return <tr key={company.id} className="border-t hover:bg-[#fafbfc]"><td className="px-3 py-2 font-semibold"><Link prefetch={false} href={`/expenses/${company.id}`} className="text-[#8a6012] hover:underline">{company.name}</Link></td><td className="px-3 py-2 text-right font-mono">{row.expenseCount}</td><td className="px-3 py-2 text-right font-mono">{money(row.profit)}</td><td className="px-3 py-2 text-right font-mono">{money(row.expenses)}</td><td className={`px-3 py-2 text-right font-mono font-semibold ${balanceTone(row.finalPnl)}`}>{money(row.finalPnl)}</td><td className="px-3 py-2"><div className="flex justify-end"><LinkButton href={`/expenses/${company.id}`} size="xs" iconOnly variant="secondary">Open expenses</LinkButton></div></td></tr>; })}</tbody>
             {companies.length > 1 ? <tfoot className="border-t-2 bg-[#fffaf0] font-semibold"><tr><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right font-mono">{[...pnl.values()].reduce((sum, row) => sum + row.expenseCount, 0)}</td><td className="px-3 py-2 text-right font-mono">{money(totals.profit)}</td><td className="px-3 py-2 text-right font-mono">{money(totals.expenses)}</td><td className={`px-3 py-2 text-right font-mono ${balanceTone(totals.finalPnl)}`}>{money(totals.finalPnl)}</td><td /></tr></tfoot> : null}

@@ -7,8 +7,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { LiveRefresh } from "@/components/ui/live-refresh";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs } from "@/components/ui/tabs";
-import { FilterForm } from "@/components/ui/filter-form";
-import { SegmentedToggle } from "@/components/ui/toggle";
+import { SmartFilter } from "@/components/ui/smart-filter";
 import { hasPermission, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
@@ -131,12 +130,9 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       <section className="overflow-hidden rounded-lg border bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
           <h2 className="text-sm font-bold">Delivery history</h2>
-          <FilterForm className="flex items-center gap-1.5">
-            <input type="hidden" name="tab" value="history" />
-            <SegmentedToggle name="status" label="Delivery status" defaultValue={status} options={[{ value: "", label: "Any" }, { value: "QUEUED", label: "Queued" }, { value: "SENT", label: "Sent" }, { value: "DELIVERED", label: "Delivered" }, { value: "FAILED", label: "Failed" }]} />
-          </FilterForm>
+          <SmartFilter keep={{ tab: "history" }} values={status ? { status } : {}} fields={[{ name: "status", label: "Delivery status", type: "select", options: [{ value: "QUEUED", label: "Queued" }, { value: "SENT", label: "Sent" }, { value: "DELIVERED", label: "Delivered" }, { value: "FAILED", label: "Failed" }] }]} />
         </div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs">
+        <div className="overflow-x-auto"><table data-nofilter className="w-full min-w-[900px] text-left text-xs">
           <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">Sent</th><th className="px-3 py-2">Recipient</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Linked</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Retries</th><th className="px-3 py-2">Failure</th></tr></thead>
           <tbody>{paged.rows.map((row) => <tr key={row.id} className="border-t">
             <td className="whitespace-nowrap px-3 py-2">{stamp(row.at)}</td>

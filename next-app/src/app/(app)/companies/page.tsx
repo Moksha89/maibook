@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { FilterForm } from "@/components/ui/filter-form";
+import { SmartFilter } from "@/components/ui/smart-filter";
 import { Pagination } from "@/components/ui/pagination";
 import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
 import Link from "next/link";
@@ -14,7 +14,6 @@ import { db } from "@/lib/db";
 import { deleteCompanyAction, setCompanyStatusAction } from "./actions";
 import { CompanyForm } from "./company-form";
 import { EditCompanyForm } from "./edit-company-form";
-import { ExpandingSearch } from "@/components/ui/expanding-search";
 import { DeletedRecords } from "@/components/ui/deleted-records";
 import { pageRows } from "@/lib/paging";
 import { LinkButton } from "@/components/ui/button";
@@ -26,10 +25,12 @@ import { companyTypeLabel } from "@/lib/company-type";
 
 export const metadata: Metadata = { title: "Companies" };
 
-export default async function CompaniesPage({ searchParams }: { searchParams: Promise<{ q?: string; deleted?: string; page?: string; view?: string }> }) {
+export default async function CompaniesPage({ searchParams }: { searchParams: Promise<{ q?: string; deleted?: string; page?: string; view?: string; type?: string; status?: string }> }) {
   await requirePermission("companies.read");
   const session = await requireSession();
-  const { q = "", deleted, page, view: requestedView } = await searchParams;
+  const { q = "", deleted, page, view: requestedView, type: typeParam, status: statusParam } = await searchParams;
+  const typeFilter = typeParam === "SELF" || typeParam === "WHATSAPP" ? typeParam : undefined;
+  const statusFilter = statusParam === "ACTIVE" || statusParam === "INACTIVE" || statusParam === "ARCHIVED" ? statusParam : undefined;
   const view = await directoryView("companies", requestedView);
   const showDeleted = deleted === "1";
   const superAdmin = session.user.roles.some(({ role }) => role.key === "superadmin");
@@ -38,6 +39,8 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
       deletedAt: null,
       ...(superAdmin ? {} : { userAccess: { some: { userId: session.userId } } }),
       ...(q.trim() ? { OR: [{ name: { contains: q.trim(), mode: "insensitive" } }, { code: { contains: q.trim(), mode: "insensitive" } }] } : {}),
+      ...(typeFilter ? { companyType: typeFilter } : {}),
+      ...(statusFilter ? { status: statusFilter } : {}),
     },
     include: { _count: { select: { agents: true, ledgerEntries: true, identifiers: true } } },
     orderBy: { name: "asc" },
@@ -47,6 +50,7 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   const companyIds = companies.map((company) => company.id);
   const groupRows = await db.uplineGroup.findMany({ where: { OR: [{ companyId: { in: companyIds } }, { members: { some: { upline: { companyId: { in: companyIds } } } } }] }, select: { name: true, companyId: true, members: { select: { upline: { select: { companyId: true } } } } }, orderBy: { name: "asc" } });
   const groupsOf = (companyId: string) => groupRows.filter((group) => group.companyId === companyId || group.members.some((member) => member.upline.companyId === companyId)).map((group) => group.name).join(", ") || "-";
+  const filterValues = Object.fromEntries(Object.entries({ q, type: typeFilter, status: statusFilter }).filter(([, value]) => value)) as Record<string, string>;
   const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
   type Row = (typeof companies)[number];
   const actions = (company: Row) => <div className="flex flex-wrap justify-end gap-1"><LinkButton href={`/companies/${company.id}`} size="xs" iconOnly variant="secondary">Open</LinkButton>{canUpdate ? <FormModal compact trigger="Edit" title={`Edit ${company.name}`}><EditCompanyForm company={{ id: company.id, name: company.name, code: company.code, notes: company.notes, companyType: company.companyType, createdAt: `${company.createdAt.getFullYear()}-${String(company.createdAt.getMonth() + 1).padStart(2, "0")}-${String(company.createdAt.getDate()).padStart(2, "0")}` }} /></FormModal> : null}<CompanyReportLinks company={company} />{canUpdate ? <ActionButton action={setCompanyStatusAction} fields={{ companyId: company.id, status: company.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={company.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{canDelete ? <ActionButton action={deleteCompanyAction} fields={{ companyId: company.id }} label="Remove" danger confirmMessage={`Remove ${company.name}? This cannot be undone.`} /> : null}</div>;
@@ -57,28 +61,28 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader title="Companies" actions={<><ViewToggle section="companies" view={view} />{canCreate ? <FormModal trigger="Add company" title="Create company"><CompanyForm /></FormModal> : null}</>} />
-      <EntryScopeTabs pathname="/companies" params={{ q, view }} deleted={showDeleted} allLabel="All companies" />
-      {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted companies</h2><FilterForm className="flex items-center gap-1.5"><input type="hidden" name="deleted" value="1" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm></div><DeletedRecords title="Deleted companies" rows={pagedDeleted.rows.map((company) => ({ id: company.id, name: company.name, detail: company.notes, deletedAt: company.deletedAt, deletedById: company.deletedById }))} /><Pagination pathname="/companies" params={{ q, view, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : (
+      <EntryScopeTabs pathname="/companies" params={{ q, view, type: typeFilter, status: statusFilter }} deleted={showDeleted} allLabel="All companies" />
+      {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted companies</h2><SmartFilter keep={{ deleted: "1" }} values={filterValues} fields={[{ name: "q", label: "Search", type: "search", placeholder: "Name or code" }]} /></div><DeletedRecords title="Deleted companies" rows={pagedDeleted.rows.map((company) => ({ id: company.id, name: company.name, detail: company.notes, deletedAt: company.deletedAt, deletedById: company.deletedById }))} /><Pagination pathname="/companies" params={{ q, view, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : (
       view === "grid" ? (
       <section>
-        <div className="mb-2 flex justify-end"><FilterForm className="flex items-center gap-1.5"><input type="hidden" name="view" value="grid" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm></div>
+        <div className="mb-2 flex justify-end"><SmartFilter keep={{ view: "grid" }} values={filterValues} fields={[{ name: "q", label: "Search", type: "search", placeholder: "Name or code" }, { name: "type", label: "Type", type: "select", options: [{ value: "WHATSAPP", label: "WhatsApp" }, { value: "SELF", label: "Self" }] }, { name: "status", label: "Status", type: "select", options: [{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }, { value: "ARCHIVED", label: "Archived" }] }]} /></div>
         {!companies.length ? <p className="rounded-lg border bg-white px-3 py-8 text-center text-xs text-[#647386]">No companies match this view.</p> : <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{pagedCompanies.rows.map((company) => { const balance = balances.get(company.id) ?? 0; return <div key={company.id} className="flex flex-col rounded-lg border bg-white p-3 text-xs"><div className="flex items-start justify-between gap-2"><Link prefetch={false} href={`/companies/${company.id}`} className="truncate text-sm font-bold text-[#0d1a2c] hover:text-[#2196f3]">{company.name}</Link><StatusBadge tone={company.status === "ACTIVE" ? "success" : "neutral"}>{company.status}</StatusBadge></div><p className="mt-1 truncate text-[#647386]"><span className="font-semibold text-[#3b4d63]">{companyTypeLabel(company.companyType)}</span> · {groupsOf(company.id)}</p><div className="mt-1.5 flex items-center justify-between font-mono"><span className="text-[#647386]">{company._count.identifiers} IDs · {company._count.agents} agents</span><span className={balanceTone(balance)}>{money(balance)}</span></div><div className="mt-2 border-t pt-2">{actions(company)}</div></div>; })}</div>}
-        <div className="mt-2 overflow-hidden rounded-lg border bg-white"><Pagination pathname="/companies" params={{ q, view }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} /></div>
+        <div className="mt-2 overflow-hidden rounded-lg border bg-white"><Pagination pathname="/companies" params={{ q, view, type: typeFilter, status: statusFilter }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} /></div>
       </section>
       ) : (
       <section className="overflow-hidden rounded-lg border bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
           <h2 className="text-sm font-bold">Company directory</h2>
-          <FilterForm className="flex items-center gap-1.5"><input type="hidden" name="view" value="list" /><ExpandingSearch defaultValue={q} label="Search companies" /></FilterForm>
+          <SmartFilter keep={{ view: "list" }} values={filterValues} fields={[{ name: "q", label: "Search", type: "search", placeholder: "Name or code" }, { name: "type", label: "Type", type: "select", options: [{ value: "WHATSAPP", label: "WhatsApp" }, { value: "SELF", label: "Self" }] }, { name: "status", label: "Status", type: "select", options: [{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }, { value: "ARCHIVED", label: "Archived" }] }]} />
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-left text-xs">
+          <table data-nofilter className="w-full min-w-[900px] text-left text-xs">
             <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">Company</th><th className="px-3 py-2">Type</th><th className="px-3 py-2 text-right">IDs</th><th className="px-3 py-2 text-right">Agents</th><th className="px-3 py-2">Upline groups</th><th className="px-3 py-2 text-right">Closing balance</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Actions</th></tr></thead>
             <tbody>{pagedCompanies.rows.map((company) => { const balance = balances.get(company.id) ?? 0; return <tr key={company.id} className="border-t hover:bg-[#fafbfc]"><td className="px-3 py-2 font-semibold"><Link prefetch={false} href={`/companies/${company.id}`} className="text-[#8a6012] hover:underline">{company.name}</Link></td><td className="px-3 py-2">{companyTypeLabel(company.companyType)}</td><td className="px-3 py-2 text-right font-mono">{company._count.identifiers}</td><td className="px-3 py-2 text-right font-mono">{company._count.agents}</td><td className="px-3 py-2">{groupsOf(company.id)}</td><td className={`px-3 py-2 text-right font-mono ${balanceTone(balance)}`}>{money(balance)}</td><td className="px-3 py-2"><StatusBadge tone={company.status === "ACTIVE" ? "success" : "neutral"}>{company.status}</StatusBadge></td><td className="px-3 py-2">{actions(company)}</td></tr>; })}</tbody>
           </table>
         </div>
         {!companies.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No companies match this view.</p> : null}
-        <Pagination pathname="/companies" params={{ q, view }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} />
+        <Pagination pathname="/companies" params={{ q, view, type: typeFilter, status: statusFilter }} page={pagedCompanies.current} pages={pagedCompanies.pages} total={pagedCompanies.total} />
       </section>
       )
       )}

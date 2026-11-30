@@ -1,12 +1,13 @@
 ﻿"use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useMemo, useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import { Check, MessageSquare, X } from "lucide-react";
 
 import { previewCommissionTotal, type AgentSplit } from "@/lib/services/identifier-agent-assignment";
 import { Button } from "@/components/ui/button";
+import { SmartFilter, type FilterValues } from "@/components/ui/smart-filter";
 import { toast } from "@/components/ui/toast";
 import type { ActionState } from "@/lib/actions/types";
 import { createSettlementAction } from "./actions";
@@ -20,7 +21,7 @@ export interface SheetRow { id: string; value: string;
 
 const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
 
-function Row({ row }: { row: SheetRow }) {
+function Row({ row, hidden }: { row: SheetRow; hidden?: boolean }) {
   const router = useRouter();
   const [amountText, setAmountText] = useState("");
   const [remarkOpen, setRemarkOpen] = useState(false);
@@ -50,7 +51,7 @@ function Row({ row }: { row: SheetRow }) {
   }
 
   return (
-    <tr className="border-t hover:bg-[#fafbfc]">
+    <tr className={`border-t hover:bg-[#fafbfc] ${hidden ? "hidden" : ""}`}>
       <td className="px-3 py-1.5 font-mono font-semibold">{row.value}</td>
       <td className="px-3 py-1.5">{row.type === "SUB_AGENT" ? "Sub Agent" : "Agent"}</td>
       <td className="px-3 py-1.5">{row.siteName}</td>
@@ -78,15 +79,27 @@ function Row({ row }: { row: SheetRow }) {
 }
 
 export function SettlementSheet({ rows }: { rows: SheetRow[] }) {
+  const [filters, setFilters] = useState<FilterValues>({});
+  const options = useMemo(() => {
+    const pick = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((value) => ({ value, label: value }));
+    return { companies: pick(rows.map((row) => row.companyName)), sites: pick(rows.map((row) => row.siteName)), agents: pick(rows.flatMap((row) => row.parts ? row.parts.map((part) => part.name) : row.agentName.split(/,\s*/).map((name) => name.replace(/\s+[\d.]+%.*$/, "").trim()))) };
+  }, [rows]);
+  const term = (filters.q ?? "").toLowerCase();
+  const visible = rows.filter((row) => (!term || [row.value, row.companyName, row.siteName, row.agentName].join(" ").toLowerCase().includes(term))
+    && (!filters.company || row.companyName === filters.company)
+    && (!filters.site || row.siteName === filters.site)
+    && (!filters.type || row.type === filters.type)
+    && (!filters.agent || row.agentName.toLowerCase().includes(filters.agent.toLowerCase()) || Boolean(row.parts?.some((part) => part.name === filters.agent))));
   return (
     <section className="mt-3 overflow-hidden rounded-lg border bg-white">
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5"><span className="font-mono text-[11px] text-[#647386]">{visible.length === rows.length ? `${rows.length} IDs` : `${visible.length} of ${rows.length} IDs`}</span><SmartFilter values={filters} onApply={setFilters} label="Filter IDs to settle" fields={[{ name: "q", label: "Search", type: "search", section: "Search", placeholder: "ID, company, site or agent" }, { name: "company", label: "Company", type: "select", section: "Who", options: options.companies }, { name: "agent", label: "Agent", type: "select", section: "Who", options: options.agents }, { name: "site", label: "Site", type: "select", section: "Who", options: options.sites }, { name: "type", label: "Type", type: "select", section: "Who", options: [{ value: "AGENT", label: "Agent" }, { value: "SUB_AGENT", label: "Sub Agent" }] }]} /></div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[820px] text-left text-xs">
+        <table data-nofilter className="w-full min-w-[820px] text-left text-xs">
           <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">ID</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Site</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">Agent</th><th className="px-3 py-2 text-right">Agent share</th><th className="px-3 py-2 text-right">Settlement amount</th></tr></thead>
-          <tbody>{rows.map((row) => <Row key={row.id} row={row} />)}</tbody>
+          <tbody>{rows.map((row) => <Row key={row.id} row={row} hidden={!visible.includes(row)} />)}</tbody>
         </table>
       </div>
-      {!rows.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No IDs with an agent yet.</p> : null}
+      {!rows.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No IDs with an agent yet.</p> : rows.length && !visible.length ? <p className="px-3 py-6 text-center text-xs text-[#647386]">No IDs match the filter.</p> : null}
     </section>
   );
 }
