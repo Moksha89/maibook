@@ -256,7 +256,15 @@ export function attachChatHandlers(sock, sessionKey, notify) {
   let contactsTimer;
   const notifyContacts = () => {
     clearTimeout(contactsTimer);
-    contactsTimer = setTimeout(() => {
+    contactsTimer = setTimeout(async () => {
+      // Address-book entries are often keyed by LID only: look up their phone numbers in the session's own
+      // stored LID↔phone mappings (local read, nothing is sent) so the app can match the phone chats too.
+      const lids = savedContacts(sessionKey).filter((row) => isLidJid(row.jid) && !row.phoneJid).map((row) => row.jid);
+      const repo = sock.signalRepository?.lidMapping;
+      for (let i = 0; repo && i < lids.length; i += 200) {
+        const pairs = (await repo.getPNsForLIDs(lids.slice(i, i + 200)).catch(() => null)) || [];
+        for (const pair of pairs) rememberLidMapping(store, pair?.lid, pair?.pn);
+      }
       const all = savedContacts(sessionKey);
       for (let i = 0; i < all.length; i += 500) notify(sessionKey, { event: "contacts", contacts: all.slice(i, i + 500) });
     }, 1500);

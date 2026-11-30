@@ -311,8 +311,11 @@ const server = http.createServer(async (request, response) => {
       const state = sessions.get(sessionKey);
       if (!state?.sock || state.status !== "CONNECTED" || typeof state.sock.resyncAppState !== "function") { const error = new Error("WhatsApp is not connected."); error.status = 409; throw error; }
       const before = savedContacts(sessionKey).length;
+      const body = await readJson(request).catch(() => ({}));
       let failed = null;
       try {
+        // fresh: drop only this collection's local sync version so WhatsApp returns the full contact snapshot again.
+        if (body?.fresh === true) await state.sock.authState.keys.set({ "app-state-sync-version": { critical_unblock_low: null } });
         await Promise.race([
           state.sock.resyncAppState(["critical_unblock_low"], false),
           new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), 90_000)),
@@ -320,7 +323,7 @@ const server = http.createServer(async (request, response) => {
       } catch (error) {
         failed = error instanceof Error ? error.message.slice(0, 200) : "failed";
       }
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await new Promise((resolve) => setTimeout(resolve, 6000));
       return send(failed ? 502 : 200, { ok: !failed, error: failed, savedBefore: before, savedAfter: savedContacts(sessionKey).length, status: sessions.get(sessionKey)?.status || null });
     }
     const history = /^\/v1\/sessions\/([^/]+)\/sync-history$/.exec(url.pathname);
