@@ -239,22 +239,22 @@ export function agentSettlementPostings(amount: DecimalInput, type: "AGENT" | "S
 export type AgentCommission = { agentId: string; mode: CommissionMode; percentage: number; base: ReturnType<typeof decimal>; amount: ReturnType<typeof decimal> };
 
 /**
- * Agent commission (CM) for a settlement, one item per agent with CM on.
- * Normal (AGENT) IDs: only when we owe the agent on this settlement (its ledger cash is negative = payable); if the agent owes us, nothing.
- * SubAgent IDs (primary or secondary): in both directions — when we owe the sub-agent and when the sub-agent owes us.
- * OVERALL: CM% × |total settlement|. COMPANY_PROFIT: CM% × our share before upline = |total| × (100 − Σ agent %)/100.
+ * Agent commission (CM) for a settlement, one item per agent/sub-agent with CM on.
+ * Only positive settlement amounts carry commission (for every CM agent, normal or sub-agent, whoever owes whom);
+ * a negative (minus) settlement posts no commission at all.
+ * OVERALL: CM% × total settlement. COMPANY_PROFIT: CM% × our share before upline = total × (100 − Σ agent %)/100.
  * Amounts are positive magnitudes; posting makes them payable to the agent and deducts them from company profit.
+ * `postings`/`type` are kept for callers; the direction of each agent's line no longer gates commission.
  */
-export function settlementCommissions(amount: DecimalInput, splits: AgentSplit[], postings: { agentId: string; cash: ReturnType<typeof decimal> }[], type: "AGENT" | "SUB_AGENT" = "AGENT"): AgentCommission[] {
-  const total = decimal(amount).abs();
+export function settlementCommissions(amount: DecimalInput, splits: AgentSplit[], postings: { agentId: string; cash: ReturnType<typeof decimal> }[] = [], type: "AGENT" | "SUB_AGENT" = "AGENT"): AgentCommission[] {
+  void postings; void type;
+  const total = decimal(amount);
+  if (!total.isPositive() || total.isZero()) return [];
   const ours = total.mul(decimal(100).sub(agentRateTotal(splits))).div(100);
-  const cashByAgent = new Map(postings.map((row) => [row.agentId, row.cash] as const));
   const result: AgentCommission[] = [];
   for (const row of splits) {
     const cm = commissionOf(row);
-    const cash = cashByAgent.get(row.agentId);
-    if (!cm || !cash || cash.isZero()) continue;
-    if (type === "AGENT" && !cash.isNegative()) continue;
+    if (!cm) continue;
     const base = (cm.mode === "OVERALL" ? total : ours).toDecimalPlaces(8);
     const value = base.mul(cm.percentage).div(100).toDecimalPlaces(8);
     if (value.gt(0)) result.push({ agentId: row.agentId, mode: cm.mode, percentage: cm.percentage, base, amount: value });
@@ -264,7 +264,7 @@ export function settlementCommissions(amount: DecimalInput, splits: AgentSplit[]
 
 /** Total commission (CM) a settlement of `amount` would post, as a plain number (0 when none or the ID is not ready). Client-safe preview. */
 export function previewCommissionTotal(amount: number, type: "AGENT" | "SUB_AGENT", splits: AgentSplit[], onlyAgentId?: string | null): number {
-  if (!Number.isFinite(amount) || amount === 0 || !splits.some((row) => commissionOf(row))) return 0;
+  if (!Number.isFinite(amount) || amount <= 0 || !splits.some((row) => commissionOf(row))) return 0;
   try {
     const rows = settlementCommissions(amount, splits, agentSettlementPostings(amount, type, splits), type).filter((row) => !onlyAgentId || row.agentId === onlyAgentId);
     return Number(rows.reduce((sum, row) => sum.add(row.amount), decimal(0)).toString());

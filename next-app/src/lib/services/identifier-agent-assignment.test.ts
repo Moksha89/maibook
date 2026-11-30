@@ -213,7 +213,7 @@ describe("agent commission (CM)", () => {
   const cmTotal = (amount: number, type: "AGENT" | "SUB_AGENT", splits: Parameters<typeof settlementCommissions>[1]) =>
     settlementCommissions(amount, splits, agentSettlementPostings(amount, type, splits), type).map((row) => ({ agentId: row.agentId, base: Number(row.base.toString()), amount: Number(row.amount.toString()) }));
 
-  it("Overall: CM% of the total settlement when we owe the agent (normal ID, 1 lakh, agent 40%, CM 2%)", () => {
+  it("Overall: CM% of the total settlement (normal ID, 1 lakh, agent 40%, CM 2%)", () => {
     expect(cmTotal(100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }])).toEqual([{ agentId: "A", base: 100000, amount: 2000 }]);
   });
 
@@ -221,27 +221,23 @@ describe("agent commission (CM)", () => {
     expect(cmTotal(100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "COMPANY_PROFIT", commissionPercentage: 10 }])).toEqual([{ agentId: "A", base: 60000, amount: 6000 }]);
   });
 
-  it("normal ID: no commission when the agent owes us", () => {
-    expect(cmTotal(-100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }])).toEqual([]);
-  });
-
   const subSplits = [
     { agentId: "P", splitPercentage: 82, commissionMode: "OVERALL" as const, commissionPercentage: 2 },
     { agentId: "S", splitPercentage: 5, commissionMode: "COMPANY_PROFIT" as const, commissionPercentage: 10 },
   ];
 
-  it("sub-agent ID +1 lakh: the primary owes us and still gets CM (Overall 2% = 2,000); the secondary we owe gets 10% of our 13,000", () => {
+  it("positive settlement: every CM agent gets commission, whoever owes whom (sub-agent ID +1 lakh)", () => {
     expect(cmTotal(100000, "SUB_AGENT", subSplits)).toEqual([{ agentId: "P", base: 100000, amount: 2000 }, { agentId: "S", base: 13000, amount: 1300 }]);
-  });
-
-  it("sub-agent ID −1 lakh: we owe the primary and the secondary owes us — both get CM", () => {
-    expect(cmTotal(-100000, "SUB_AGENT", subSplits)).toEqual([{ agentId: "P", base: 100000, amount: 2000 }, { agentId: "S", base: 13000, amount: 1300 }]);
-    expect(previewCommissionTotal(-100000, "SUB_AGENT", subSplits)).toBe(3300);
-    expect(previewCommissionTotal(-100000, "SUB_AGENT", subSplits, "P")).toBe(2000);
-  });
-
-  it("single sub-agent who owes us gets CM on our share", () => {
     expect(cmTotal(100000, "SUB_AGENT", [{ agentId: "V", splitPercentage: 80, commissionMode: "COMPANY_PROFIT", commissionPercentage: 10 }])).toEqual([{ agentId: "V", base: 20000, amount: 2000 }]);
+  });
+
+  it("negative settlement: no commission at all, for normal or sub-agent IDs, either mode", () => {
+    expect(cmTotal(-100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }, { agentId: "B", splitPercentage: 10, commissionMode: "COMPANY_PROFIT", commissionPercentage: 5 }])).toEqual([]);
+    expect(cmTotal(-100000, "SUB_AGENT", subSplits)).toEqual([]);
+    expect(previewCommissionTotal(-100000, "SUB_AGENT", subSplits)).toBe(0);
+    expect(previewCommissionTotal(-100000, "SUB_AGENT", subSplits, "P")).toBe(0);
+    expect(previewCommissionTotal(100000, "SUB_AGENT", subSplits)).toBe(3300);
+    expect(previewCommissionTotal(100000, "SUB_AGENT", subSplits, "P")).toBe(2000);
   });
 
   it("IDs list marks agents with CM on", () => {
