@@ -15,7 +15,7 @@ export function OwnerEntryBar({ ownerId }: { ownerId: string }) {
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state.status === "success") formRef.current?.reset(); }, [state]);
   const pill = (value: "PAID" | "RECEIVED", text: string, Icon: typeof Check, on: string) => <button type="button" aria-pressed={direction === value} aria-label={text} title={text} onClick={() => setDirection(value)} className={`grid w-8 place-items-center ${direction === value ? on : "bg-white text-[#647386] hover:bg-[#f4f6f8]"}`}><Icon className="size-3.5" strokeWidth={2} /></button>;
-  return <form ref={formRef} action={action} aria-label="Partner entry" className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur"><div className="p-2 sm:px-3">
+  return <form autoComplete="off" ref={formRef} action={action} aria-label="Partner entry" className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur"><div className="p-2 sm:px-3">
     <input type="hidden" name="ownerId" value={ownerId} />
     <input type="hidden" name="direction" value={direction} />
     <div className="flex flex-wrap items-center gap-1.5 lg:flex-nowrap [&_[role=alert]]:hidden [&_.rounded-full]:!h-8 [&_.rounded-full]:!text-xs [&_.w-8]:!w-6 [&_.w-8_svg]:!size-3.5">

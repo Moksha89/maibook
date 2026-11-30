@@ -32,7 +32,7 @@ export function EditIdentifierForm({ identifier, companies = [] }: { identifier:
     setType(next === "SUB_AGENT" ? "SUB_AGENT" : "AGENT");
   }
   return (
-    <form action={action} className="text-xs">
+    <form autoComplete="off" action={action} className="text-xs">
       <input type="hidden" name="identifierId" value={identifier.id} />
       <div className="grid grid-cols-2" style={{ columnGap: 16, rowGap: 8 }}>
         <label className={modalLabel}>ID name<Input name="value" className={modalField} defaultValue={identifier.value} required /></label>

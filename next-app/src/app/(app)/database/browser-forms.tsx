@@ -29,7 +29,7 @@ export function CreateTableForm() {
   const [state, action, pending] = useModalAction(createBrowserTableAction, {} as ActionState);
   return (
     <FormModal compact size="md" trigger="Add table" title="Create table">
-      <form action={action} className="text-xs">
+      <form autoComplete="off" action={action} className="text-xs">
         <label className={labelClass}>Table name<Input name="name" className={field} required pattern="[A-Za-z_][A-Za-z0-9_]*" /></label>
         <div className="mt-2 space-y-1.5">{[0, 1, 2, 3].map((index) => (
           <div key={index} className="grid grid-cols-[1fr_140px] gap-1.5">
@@ -49,7 +49,7 @@ export function DropTableForm({ table }: { table: string }) {
   const core = isCoreTable(table);
   return (
     <FormModal compact size="sm" trigger="Drop table" title={`Drop ${table}`} triggerClassName="!size-7 !bg-[#d92d20] !text-white !ring-0 [&_svg]:!size-3.5">
-      <form action={action} className="text-xs">
+      <form autoComplete="off" action={action} className="text-xs">
         <input type="hidden" name="table" value={table} />
         {core ? <p className="mb-2 rounded-md border border-[#f0a9a3] bg-[#fdecea] px-2 py-1.5 text-[11px] font-semibold text-[#912018]">This is a core application table. Dropping it will break the app.</p> : null}
         <label className={labelClass}>Type {table} to confirm<Input name="confirmation" className={field} required autoComplete="off" /></label>
@@ -65,7 +65,7 @@ export function AddRowForm({ table, columns }: { table: string; columns: { name:
   const fields = columns.filter((column) => !isSensitiveColumn(column.name) && !(column.isPrimary && column.defaultValue));
   return (
     <FormModal compact size="md" trigger="Add row" title={`Add row to ${table}`}>
-      <form action={action} className="grid gap-1.5 text-xs">
+      <form autoComplete="off" action={action} className="grid gap-1.5 text-xs">
         <input type="hidden" name="table" value={table} />
         {fields.map((column) => <label key={column.name} className={labelClass}>{column.name}<Input name={`col:${column.name}`} className={field} /></label>)}
         {state.message ? <p className={`text-[11px] ${state.status === "error" ? "text-[#b42318]" : "text-[#16794b]"}`}>{state.message}</p> : null}
@@ -82,7 +82,7 @@ export function EditRowForm({ table, columns, row }: { table: string; columns: {
   const fields = columns.filter((column) => !isSensitiveColumn(column.name) && !column.isPrimary);
   return (
     <FormModal compact size="md" trigger="Edit" title="Edit row" triggerClassName="!size-7 [&_svg]:!size-3.5">
-      <form action={action} className="grid gap-1.5 text-xs">
+      <form autoComplete="off" action={action} className="grid gap-1.5 text-xs">
         <input type="hidden" name="table" value={table} />
         <HiddenPairs prefix="key:" values={keys} />
         {fields.map((column) => <label key={column.name} className={labelClass}>{column.name}<Input name={`col:${column.name}`} className={field} defaultValue={display(row[column.name])} /></label>)}
@@ -98,7 +98,7 @@ export function DeleteRowForm({ table, keys }: { table: string; keys: Record<str
   const [confirm, setConfirm] = useState(false);
   return (
     <FormModal compact size="sm" trigger="Delete" title="Delete row" triggerClassName="!size-7 [&_svg]:!size-3.5">
-      <form action={action} className="text-xs" onSubmit={(event) => { if (!confirm) { event.preventDefault(); setConfirm(true); } }}>
+      <form autoComplete="off" action={action} className="text-xs" onSubmit={(event) => { if (!confirm) { event.preventDefault(); setConfirm(true); } }}>
         <input type="hidden" name="table" value={table} />
         <HiddenPairs prefix="key:" values={keys} />
         <p>{confirm ? "Delete this row? This cannot be undone." : "This row will be permanently deleted from the table."}</p>

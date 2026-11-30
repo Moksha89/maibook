@@ -23,7 +23,7 @@ const ShareInput = () => <Input name="percentage" className={field} type="number
 function OwnerFormBody({ companies }: { companies: Company[] }) {
   const [state, action, pending] = useModalAction(createOwnerAction, {} as ActionState);
   const [companyId, setCompanyId] = useState("");
-  return <form action={action} className="text-xs"><div className="grid gap-x-2 gap-y-1.5 sm:grid-cols-2">
+  return <form autoComplete="off" action={action} className="text-xs"><div className="grid gap-x-2 gap-y-1.5 sm:grid-cols-2">
     <label className={label}>Name<Input name="name" className={field} uppercase required /></label>
     <label className={label}>Mobile number{hint}<Input name="phone" className={field} inputMode="tel" /></label>
     <label className={label}>Company{hint}<Select name="companyId" className={field} value={companyId} onChange={(event) => setCompanyId(event.target.value)}><option value="">No company (assign later)</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</Select></label>
@@ -38,7 +38,7 @@ export function OwnerForm(props: Parameters<typeof OwnerFormBody>[0]) {
 
 function EditOwnerBody({ owner }: { owner: { id: string; name: string; email: string; phone: string } }) {
   const [state, action, pending] = useModalAction(updateOwnerAction, {} as ActionState);
-  return <form action={action} className="text-xs"><input type="hidden" name="ownerId" value={owner.id} /><div className="grid gap-x-2 gap-y-1.5 sm:grid-cols-2">
+  return <form autoComplete="off" action={action} className="text-xs"><input type="hidden" name="ownerId" value={owner.id} /><div className="grid gap-x-2 gap-y-1.5 sm:grid-cols-2">
     <label className={label}>Name<Input name="name" className={field} defaultValue={owner.name} uppercase required /></label>
     <label className={label}>Mobile number{hint}<Input name="phone" className={field} inputMode="tel" defaultValue={owner.phone} /></label>
     <label className={`${label} sm:col-span-2`}>Email address{hint}<Input name="email" className={field} type="email" defaultValue={owner.email} /></label>
@@ -51,7 +51,7 @@ export function EditOwnerForm(props: Parameters<typeof EditOwnerBody>[0]) {
 
 function AssignCompanyBody({ ownerId, companies }: { ownerId: string; companies: Company[] }) {
   const [state, action, pending] = useModalAction(assignOwnerCompanyAction, {} as ActionState);
-  return <form action={action} className="text-xs"><input type="hidden" name="ownerId" value={ownerId} /><div className="grid grid-cols-[minmax(0,1fr)_96px] items-start gap-2">
+  return <form autoComplete="off" action={action} className="text-xs"><input type="hidden" name="ownerId" value={ownerId} /><div className="grid grid-cols-[minmax(0,1fr)_96px] items-start gap-2">
     <label className={label}>Company<Select name="companyId" className={field} required defaultValue="">{companies.length ? <option value="" disabled>Select company</option> : <option value="" disabled>No more companies to assign</option>}{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</Select></label>
     <label className={label}>Share %<ShareInput /></label>
   </div><Message state={state} /><FormFooter className="!mt-2"><Button type="submit" size="sm" disabled={pending || !companies.length}>{pending ? "Saving" : "Assign"}</Button></FormFooter></form>;

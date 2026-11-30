@@ -123,7 +123,7 @@ export function QuickEntryBar({ companies, remarkOptions, initialIdempotencyKey,
   const names = company?.agents.filter((agent) => agent.id !== ownerId) ?? [];
   return (
     <>
-    <form action={action} onSubmit={editing ? submitUpdate : check} aria-label="Quick entry" data-print-hidden className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur"><div className="p-2 sm:px-3">
+    <form autoComplete="off" action={action} onSubmit={editing ? submitUpdate : check} aria-label="Quick entry" data-print-hidden className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur"><div className="p-2 sm:px-3">
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <input type="hidden" name="companyId" value={company?.id ?? ""} />
       <input type="hidden" name="entryDate" value={localDate()} />

@@ -144,7 +144,7 @@ export function SearchableSelect({ compact, leading, selectProps, children }: { 
         <ChevronDown className={clsx("pointer-events-none absolute top-1/2 -translate-y-1/2 text-[#8a98a8]", compact ? "right-2.5 size-3.5" : "right-3 size-4")} strokeWidth={1.75} />
       </button>
       {open ? <input ref={inputRef} autoFocus value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={onSearchKey} placeholder={label || "Search"} aria-label="Search options" autoComplete="off" style={{ position: "absolute", top: 0, bottom: 0, zIndex: 2, left: leading ? (compact ? 32 : 36) : 14, right: compact ? 28 : 32, width: "auto", height: "100%", minWidth: 0, background: "transparent", border: 0, outline: "none", padding: 0, fontSize: fit?.fontSize ?? (compact ? 12 : 14), color: "#152235" }} /> : null}
-      <select ref={selectRef} tabIndex={-1} aria-hidden="true" {...selectProps} className="pointer-events-none absolute inset-0 h-full w-full opacity-0">{children}</select>
+      <select ref={selectRef} tabIndex={-1} aria-hidden="true" autoComplete="off" {...selectProps} className="pointer-events-none absolute inset-0 h-full w-full opacity-0">{children}</select>
       {open && place ? createPortal(
         <div ref={popRef} style={{ position: "fixed", zIndex: 95, left: place.left, width: place.width, top: place.top, bottom: place.bottom, maxHeight: place.maxHeight }} className="fixed z-[95] flex flex-col overflow-hidden rounded-xl border border-[#d5dbe6] bg-white text-xs text-[#152235] shadow-lg">
           <ul ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-y-auto py-1">

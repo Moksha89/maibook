@@ -90,7 +90,7 @@ function BaseInput({ className, icon, prefix, suffix, hint, error, strength, rev
   const isDate = type === "date";
   const isAmount = isNumber && /amount|balance/i.test(name);
   const isPercent = isNumber && /percent/i.test(name);
-  const showStrength = strength ?? (isPassword && props.autoComplete === "new-password" && !/confirm/i.test(name));
+  const showStrength = strength ?? (isPassword && (props.autoComplete ?? "new-password") === "new-password" && !/confirm|current/i.test(name));
   const showStepper = stepper ?? false;
 
   useEffect(() => {
@@ -109,7 +109,7 @@ function BaseInput({ className, icon, prefix, suffix, hint, error, strength, rev
     else if (ref) (ref as { current: HTMLInputElement | null }).current = node;
   };
 
-  if (plainTypes.has(type)) return <input ref={setRefs} type={type} className={className} {...props} />;
+  if (plainTypes.has(type)) return <input ref={setRefs} type={type} className={className} autoComplete="off" {...props} />;
 
   const bump = (direction: 1 | -1) => {
     const input = innerRef.current;
@@ -132,7 +132,7 @@ function BaseInput({ className, icon, prefix, suffix, hint, error, strength, rev
   const strengthText = !value ? "Use 12+ characters with upper & lower case, a number and a symbol." : ["Too weak", "Weak password", "Fair password", "Good password", "Strong password"][score];
   const barColor = score <= 1 ? "bg-[#e5484d]" : score === 2 ? "bg-[#f5a524]" : "bg-[#2fb36a]";
   const { onInput, onBlur, onInvalid, ...restProps } = props;
-  const rest = { ...inferConstraints(name, type, restProps), ...restProps };
+  const rest = { autoComplete: isPassword ? "new-password" : "off", ...inferConstraints(name, type, restProps), ...restProps };
   const trailBtn = "grid w-8 shrink-0 place-items-center text-[#8a98a8] hover:text-[#152235] focus-visible:text-[#152235] focus-visible:outline-none";
 
   return (
@@ -242,7 +242,7 @@ function PhoneField({ className, hint, error, ref, onChange, onBlur, defaultValu
           {country.iso === "IN" ? <IndiaFlag /> : <span className="grid h-4 min-w-5 place-items-center rounded-full bg-[#e7ecf6] px-1 text-[9px] font-bold text-[#3b4d63]">{country.iso}</span>}
           +{country.dial}
           <ChevronDown className="size-3 text-[#8a98a8]" strokeWidth={2} aria-hidden="true" />
-          <select aria-label="Country code" title="Country code" className="absolute inset-0 cursor-pointer opacity-0" value={country.iso} disabled={props.disabled} onChange={(event) => { const next = countries.find((c) => c.iso === event.target.value) ?? india; setState({ country: next, national: national.slice(0, next.iso === "IN" ? 10 : 15) }); }}>
+          <select aria-label="Country code" title="Country code" autoComplete="off" className="absolute inset-0 cursor-pointer opacity-0" value={country.iso} disabled={props.disabled} onChange={(event) => { const next = countries.find((c) => c.iso === event.target.value) ?? india; setState({ country: next, national: national.slice(0, next.iso === "IN" ? 10 : 15) }); }}>
             {countries.map((c) => <option key={c.iso} value={c.iso}>{c.name} (+{c.dial})</option>)}
           </select>
         </span>
@@ -250,7 +250,7 @@ function PhoneField({ className, hint, error, ref, onChange, onBlur, defaultValu
           ref={setRefs}
           type="tel"
           inputMode="tel"
-          autoComplete="tel-national"
+          autoComplete="off"
           className={bareInput}
           placeholder={placeholder}
           aria-invalid={showError || undefined}
@@ -306,16 +306,16 @@ function pickSelectIcon(name: string): FieldIcon {
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> { icon?: FieldIcon | null; compact?: boolean; hint?: ReactNode; error?: ReactNode }
 
 export function Select({ className, icon, compact, hint, error, children, ...props }: SelectProps) {
-  if (props.multiple) return <span className={clsx("block", className)}><select className="min-h-9 w-full rounded-2xl border border-[#d5dbe6] bg-white px-2 py-1 text-sm outline-none focus:border-[#6a5cf5] focus:ring-[3px] focus:ring-[#6a5cf5]/20" {...props}>{children}</select>{hint ? <span className="mt-1 block text-[11px] text-[#647386]">{hint}</span> : null}</span>;
+  if (props.multiple) return <span className={clsx("block", className)}><select autoComplete="off" className="min-h-9 w-full rounded-2xl border border-[#d5dbe6] bg-white px-2 py-1 text-sm outline-none focus:border-[#6a5cf5] focus:ring-[3px] focus:ring-[#6a5cf5]/20" {...props}>{children}</select>{hint ? <span className="mt-1 block text-[11px] text-[#647386]">{hint}</span> : null}</span>;
   const leading = icon === undefined ? pickSelectIcon(props.name ?? "") : icon;
   return (
     <span className={clsx("relative min-w-0", compact ? "inline-block" : "block", className)}>
-      <SearchableSelect compact={compact} leading={leading} selectProps={props}>{children}</SearchableSelect>
+      <SearchableSelect compact={compact} leading={leading} selectProps={{ autoComplete: "off", ...props }}>{children}</SearchableSelect>
       {error ? <span role="alert" className="mt-1 block text-[11px] text-[#b42318]">{error}</span> : hint ? <span className="mt-1 block text-[11px] text-[#647386]">{hint}</span> : null}
     </span>
   );
 }
 
 export function Textarea({ className, hint, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { hint?: ReactNode }) {
-  return <span className={clsx("block", className)}><textarea className="min-h-9 w-full rounded-2xl border border-[#d5dbe6] bg-white px-3.5 py-2 text-sm text-[#152235] outline-none placeholder:text-[#8a98a8] focus:border-[#6a5cf5] focus:ring-[3px] focus:ring-[#6a5cf5]/20 disabled:bg-[#f2f4f6]" {...props} />{hint ? <span className="mt-1 block text-[11px] text-[#647386]">{hint}</span> : null}</span>;
+  return <span className={clsx("block", className)}><textarea autoComplete="off" className="min-h-9 w-full rounded-2xl border border-[#d5dbe6] bg-white px-3.5 py-2 text-sm text-[#152235] outline-none placeholder:text-[#8a98a8] focus:border-[#6a5cf5] focus:ring-[3px] focus:ring-[#6a5cf5]/20 disabled:bg-[#f2f4f6]" {...props} />{hint ? <span className="mt-1 block text-[11px] text-[#647386]">{hint}</span> : null}</span>;
 }

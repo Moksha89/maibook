@@ -20,7 +20,7 @@ export function GroupEntryBar({ groupId }: { groupId: string }) {
     </button>
   );
   return (
-    <form ref={formRef} action={action} aria-label="Upline group entry" data-print-hidden className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur">
+    <form autoComplete="off" ref={formRef} action={action} aria-label="Upline group entry" data-print-hidden className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur">
       <div className="p-2 sm:px-3">
         <input type="hidden" name="groupId" value={groupId} />
         <input type="hidden" name="direction" value={direction} />

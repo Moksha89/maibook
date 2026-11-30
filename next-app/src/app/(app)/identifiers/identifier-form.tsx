@@ -33,7 +33,7 @@ export function IdentifierForm({ sites, companies }: { sites: SiteOption[]; comp
     setType(next === "SUB_AGENT" ? "SUB_AGENT" : "AGENT");
   }
   return (
-    <form action={action} className="text-xs">
+    <form autoComplete="off" action={action} className="text-xs">
       <div className="grid grid-cols-2" style={{ columnGap: 16, rowGap: 8 }}>
         <label className={modalLabel}>ID name<Input name="value" className={modalField} required /></label>
         <label className={modalLabel}>Site<Select name="siteId" className={modalField} value={siteId} required onChange={(event) => setSiteId(event.target.value)}><option value="">None</option>{sites.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</Select></label>

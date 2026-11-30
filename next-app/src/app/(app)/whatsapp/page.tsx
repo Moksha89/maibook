@@ -118,7 +118,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
           <div className="flex justify-between gap-3"><dt className="text-[#647386]">Last connected</dt><dd>{stamp(connection?.lastConnectedAt) || "Never"}</dd></div>
         </dl>
         {connection?.lastError ? <p className="mt-3 rounded-md bg-[#fff4e5] p-2 text-xs text-[#8a4b08]">{connection.lastError}</p> : null}
-        <div className="mt-3 flex gap-2">{canConnect ? <form action={initializeWhatsAppAction}><Button type="submit">Initialize</Button></form> : null}{canDisconnect && connection ? <form action={logoutWhatsAppAction}><Button type="submit" variant="secondary">Logout</Button></form> : null}</div>
+        <div className="mt-3 flex gap-2">{canConnect ? <form autoComplete="off" action={initializeWhatsAppAction}><Button type="submit">Initialize</Button></form> : null}{canDisconnect && connection ? <form autoComplete="off" action={logoutWhatsAppAction}><Button type="submit" variant="secondary">Logout</Button></form> : null}</div>
       </section>
       <section className="grid min-h-[220px] place-items-center rounded-lg border bg-white p-3">{qrData ? <div className="text-center"><Image src={qrData} alt="WhatsApp login QR code" width={220} height={220} unoptimized className="mx-auto" /></div> : <div className="text-center"><p className="text-sm font-semibold text-[#31435a]">No QR code available</p></div>}</section>
     </div>

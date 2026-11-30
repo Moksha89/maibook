@@ -29,7 +29,7 @@ export function EditTransferForm({ entry, companies }: {
     if (!ids.has(senderAgentId)) setSenderAgentId("");
     if (!ids.has(receiverAgentId)) setReceiverAgentId("");
   }
-  return <form action={action} className="rounded-lg border bg-white p-3"><input type="hidden" name="entryId" value={entry.id} />
+  return <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3"><input type="hidden" name="entryId" value={entry.id} />
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       <label className="text-xs font-bold text-[#0d1a2c]">Company<Select name="companyId" className="mt-1" value={companyId} onChange={(event) => changeCompany(event.target.value)} required>{companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></label>
       <label className="text-xs font-bold text-[#0d1a2c]">Sender<Select name="senderAgentId" className="mt-1" value={senderAgentId} onChange={(event) => setSenderAgentId(event.target.value)} required><option value="">Select agent</option>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</Select></label>
@@ -57,7 +57,7 @@ export function EditManualAgentForm({ entry, companies }: {
     const ids = new Set((companies.find((item) => item.id === next)?.agents ?? []).map((agent) => agent.id));
     if (!ids.has(agentId)) setAgentId("");
   }
-  return <form action={action} className="rounded-lg border bg-white p-3"><input type="hidden" name="entryId" value={entry.id} />
+  return <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3"><input type="hidden" name="entryId" value={entry.id} />
     <div className="grid gap-2 sm:grid-cols-3">
       <label className="text-xs font-bold text-[#0d1a2c]">Company<Select name="companyId" className="mt-1" value={companyId} onChange={(event) => changeCompany(event.target.value)} required>{companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></label>
       <label className="text-xs font-bold text-[#0d1a2c]">Agent<Select name="agentId" className="mt-1" value={agentId} onChange={(event) => setAgentId(event.target.value)} required><option value="">Select agent</option>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</Select></label>

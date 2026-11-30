@@ -21,7 +21,7 @@ function AssignAgentBody({ identifierId, type: initialType, agents, current }: {
     setType(next === "SUB_AGENT" ? "SUB_AGENT" : "AGENT");
   }
   return (
-    <form action={action} className="text-xs">
+    <form autoComplete="off" action={action} className="text-xs">
       <input type="hidden" name="identifierId" value={identifierId} />
       <div className="grid grid-cols-1" style={{ rowGap: 8 }}>
         <label className={modalLabel}>Type<div className="mt-0.5"><SegmentedToggle name="type" label="ID type" size="xs" className="w-fit" value={type} onChange={changeType} submitOnChange={false} options={[...identifierTypeOptions]} /></div></label>

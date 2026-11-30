@@ -15,7 +15,7 @@ export function AgentForm({ companies, agentNames = [], fixedCompany }: { compan
   const [typed, setTyped] = useState("");
   const existing = agentNames.some((name) => name.trim().toLowerCase() === typed.trim().toLowerCase()) && typed.trim().length > 1;
   return (
-    <form action={action} className="rounded-lg border bg-white p-3">
+    <form autoComplete="off" action={action} className="rounded-lg border bg-white p-3">
       <div className="mb-3 flex items-center gap-2"><UserPlus className="size-4 text-[#a97819]" /><h2 className="text-sm font-bold">Add agent</h2></div>
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
         <label className="col-span-2 text-xs font-bold text-[#0d1a2c] sm:col-span-1">Name<Input uppercase name="name" className="mt-1" required list="existing-agent-names" autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} /><datalist id="existing-agent-names">{agentNames.map((name) => <option key={name} value={name} />)}</datalist></label>

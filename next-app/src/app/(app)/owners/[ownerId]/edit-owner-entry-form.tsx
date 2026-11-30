@@ -19,7 +19,7 @@ export function EditOwnerEntryForm({ entry }: {
   const [direction, setDirection] = useState<"PAID" | "RECEIVED">(entry.direction);
   return (
     <FormModal compact size="sm" trigger="Edit" title="Edit entry" triggerClassName="!size-7 [&_svg]:!size-3.5">
-      <form action={action} className="text-xs">
+      <form autoComplete="off" action={action} className="text-xs">
         <input type="hidden" name="entryId" value={entry.id} />
         <input type="hidden" name="ownerId" value={entry.ownerId} />
         <input type="hidden" name="direction" value={direction} />
