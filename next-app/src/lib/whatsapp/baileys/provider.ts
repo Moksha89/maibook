@@ -47,7 +47,9 @@ export class BaileysProvider implements WhatsAppProvider {
     const { deliveryEnabled, configured } = this.settings();
     if (!configured || !deliveryEnabled) throw new WhatsAppError("Linked-device delivery is off.", "config");
     const row = await this.deps.primaryConnection();
-    if (row.status === "CONNECTED" || row.status === "INITIALIZING" || row.status === "QR_READY") return;
+    const live = await this.deps.liveStatus(row.sessionKey).catch(() => "UNREACHABLE");
+    const current = mergeLinkedStatus(row.status, live);
+    if (current === "CONNECTED" || current === "INITIALIZING" || current === "QR_READY") return;
     await this.deps.updateConnection(row.id, { status: "INITIALIZING", lastError: null, qrCode: null });
     try { await this.deps.initialize(row.sessionKey); }
     catch (error) {

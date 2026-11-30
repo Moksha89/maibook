@@ -46,6 +46,8 @@ export function mergeLinkedStatus(stored: ConnectionStatus, live: string | null 
   if (live === "UNREACHABLE") return "UNREACHABLE";
   if (live === "CONNECTED") return "CONNECTED";
   if (stored === "CONNECTED") return live === "QR_READY" || live === "INITIALIZING" ? live : "DISCONNECTED";
+  // A login the bridge no longer holds (bridge restarted, or the call never reached it) is not running: allow a new Login.
+  if ((stored === "INITIALIZING" || stored === "QR_READY") && live === "DISCONNECTED") return "DISCONNECTED";
   return stored;
 }
 

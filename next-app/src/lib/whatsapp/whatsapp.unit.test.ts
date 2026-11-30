@@ -232,6 +232,8 @@ describe("connection control state machine", () => {
     expect(mergeLinkedStatus("DISCONNECTED", "CONNECTED")).toBe("CONNECTED");
     expect(mergeLinkedStatus("QR_READY", "QR_READY")).toBe("QR_READY");
     expect(mergeLinkedStatus("CONNECTED", "UNREACHABLE")).toBe("UNREACHABLE");
+    expect(mergeLinkedStatus("INITIALIZING", "DISCONNECTED")).toBe("DISCONNECTED");
+    expect(mergeLinkedStatus("QR_READY", "DISCONNECTED")).toBe("DISCONNECTED");
   });
 });
 
@@ -262,6 +264,11 @@ describe("Baileys adapter over the existing bridge (mocks only)", () => {
       await provider.login();
       expect(deps.initialize).not.toHaveBeenCalled();
     }
+  });
+  it("login re-initiates a stale INITIALIZING row the bridge no longer holds", async () => {
+    const { deps, provider } = setup({ status: "INITIALIZING" }, { liveStatus: vi.fn(async () => "DISCONNECTED") });
+    await provider.login();
+    expect(deps.initialize).toHaveBeenCalledWith("s1");
   });
   it("login failure is recorded like the existing action", async () => {
     const { state, provider } = setup({}, { initialize: vi.fn(async () => { throw new Error("bridge down"); }) });

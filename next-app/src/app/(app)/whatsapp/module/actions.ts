@@ -24,9 +24,19 @@ async function audit(action: string, newValues?: Record<string, string>) {
   await db.auditLog.create({ data: { actorId: session.userId, action, entityType: "WhatsAppModule", requestId: randomUUID(), ...(newValues ? { newValues } : {}) } });
 }
 
+/**
+ * Client-called actions take FormData on purpose: Next sends plain-argument action calls as text/plain, which the
+ * server's ModSecurity (OWASP CRS rule 920420) rejects with 403 before the app sees them. FormData goes multipart.
+ */
+function providerOf(input: FormData | "cloud" | "baileys"): "cloud" | "baileys" {
+  const value = typeof input === "string" ? input : input.get("provider");
+  return value === "cloud" ? "cloud" : "baileys";
+}
+
 /** Current connection state for one provider. Polled by the Login pop-up every 2 s so a rotated QR shows at once. */
-export async function connectionStateAction(provider: "cloud" | "baileys"): Promise<ConnectionState> {
+export async function connectionStateAction(input: FormData | "cloud" | "baileys"): Promise<ConnectionState> {
   await requirePermission("whatsapp.read");
+  const provider = providerOf(input);
   if (provider === "cloud") {
     const snapshot = { provider: "cloud" as const, status: cloudHealthy() ? "CONNECTED" as const : "NOT_CONFIGURED" as const, deliveryEnabled: readEnv().WHATSAPP_CLOUD_ENABLED, configured: cloudHealthy() };
     return { view: controlView(snapshot), qrDataUrl: null, qrKey: null, phone: null, error: null };
@@ -38,7 +48,8 @@ export async function connectionStateAction(provider: "cloud" | "baileys"): Prom
 }
 
 /** Initiate a linked-device login (bridge /initialize). Never called by tests against the live bridge. */
-export async function linkedLoginAction(): Promise<ConnectionState> {
+export async function linkedLoginAction(_formData?: FormData): Promise<ConnectionState> {
+  void _formData;
   await requirePermission("whatsapp.connect");
   let error: string | null = null;
   try { await linkedDeviceProvider().login(); await audit("whatsapp.module.login"); }

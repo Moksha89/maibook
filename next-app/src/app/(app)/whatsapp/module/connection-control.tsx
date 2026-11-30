@@ -15,11 +15,15 @@ import { connectionStateAction, linkedLoginAction, linkedLogoutAction, type Conn
 
 const POLL_MS = 2000;
 
+/** Multipart body (FormData), never text/plain: the server's ModSecurity blocks text/plain POSTs. */
+function form(fields: Record<string, string> = {}) { const data = new FormData(); for (const [key, value] of Object.entries(fields)) data.set(key, value); data.set("_", "1"); return data; }
+
 /** Pop-up body: initiates once, then polls; spinner until a QR exists, new image whenever the QR rotates, closes on Connected. */
 function QrLogin({ initial }: { initial: ControlView }) {
   const close = useContext(ModalCloseContext);
   const router = useRouter();
   const [state, setState] = useState<ConnectionState | null>(null);
+  const [failed, setFailed] = useState(false);
   const started = useRef(false);
   useEffect(() => {
     let alive = true;
@@ -27,11 +31,13 @@ function QrLogin({ initial }: { initial: ControlView }) {
     const apply = (next: ConnectionState) => {
       if (!alive) return;
       setState(next);
+      setFailed(false);
       if (next.view.state === "connected") { toast("Connected."); router.refresh(); close?.(); return; }
+      if (!started.current && shouldInitiate(next.view)) { started.current = true; linkedLoginAction(form()).then(apply).catch(() => { if (alive) setFailed(true); poll(); }); return; }
       timer = window.setTimeout(poll, POLL_MS);
     };
-    const poll = () => { connectionStateAction("baileys").then(apply).catch(() => { if (alive) timer = window.setTimeout(poll, POLL_MS); }); };
-    if (!started.current && shouldInitiate(initial)) { started.current = true; linkedLoginAction().then(apply).catch(() => poll()); }
+    const poll = () => { connectionStateAction(form({ provider: "baileys" })).then(apply).catch(() => { if (alive) { setFailed(true); timer = window.setTimeout(poll, POLL_MS); } }); };
+    if (!started.current && shouldInitiate(initial)) { started.current = true; linkedLoginAction(form()).then(apply).catch(() => { if (alive) setFailed(true); poll(); }); }
     else poll();
     return () => { alive = false; if (timer) window.clearTimeout(timer); };
   }, [initial, close, router]);
@@ -39,7 +45,7 @@ function QrLogin({ initial }: { initial: ControlView }) {
   return (
     <div className="grid min-h-[240px] place-items-center text-center">
       {qr ? <Image key={state?.qrKey ?? "qr"} src={qr} alt="WhatsApp QR" width={220} height={220} unoptimized className="mx-auto" /> : <LoaderCircle aria-label="Waiting for QR" className="size-6 animate-spin text-[#3b6ef5]" />}
-      {state?.error ? <p className="mt-2 text-xs text-[#b42318]">{state.error}</p> : null}
+      {state?.error || failed ? <p className="mt-2 text-xs text-[#b42318]">{state?.error ?? "Server not answering."}</p> : null}
     </div>
   );
 }
