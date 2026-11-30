@@ -27,10 +27,6 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
   const uplineId = randomUUID();
   const deviceId = randomUUID();
   const sessionToken = randomUUID();
-  const token = randomUUID();
-  const restrictedToken = randomUUID();
-  const scopeToken = randomUUID();
-  const apiTokenIds: string[] = [];
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
   const context = { actorId: userIds[0], requestId: prefix };
   const baseline: Record<string, number> = {};
@@ -53,15 +49,10 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
     await db.shareholder.create({ data: { companyId: companyIds[0], name: prefix, normalizedName: prefix, percentage: 100 } });
     await db.deviceRegistration.create({ data: { id: deviceId, userId: userIds[0], fingerprint: prefix } });
     await db.session.create({ data: { userId: userIds[0], deviceId, tokenHash: hash(sessionToken), expiresAt: new Date(Date.now() + 3600_000) } });
-    for (const [raw, userId, scopes] of [[token, userIds[0], ["*"]], [restrictedToken, userIds[1], ["companies:read", "agents:read", "settlements:read"]], [scopeToken, userIds[0], ["companies:read"]]] as const) {
-      const record = await db.apiToken.create({ data: { userId, name: prefix, tokenHash: hash(raw), scopes: [...scopes] } });
-      apiTokenIds.push(record.id);
-    }
   }, 60_000);
 
   afterAll(async () => {
     await db.$transaction(async (tx) => {
-      await tx.loginThrottle.deleteMany({ where: { keyHash: { in: apiTokenIds.map((id) => hash(`api-rate:${id}`)) } } });
       await tx.reportDelivery.deleteMany({ where: { report: { companyId: { in: companyIds } } } });
       await tx.generatedReport.deleteMany({ where: { companyId: { in: companyIds } } });
       await tx.shareholderEntry.deleteMany({ where: { companyId: { in: companyIds } } });
@@ -81,49 +72,10 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
     await db.$disconnect();
   }, 60_000);
 
-  it.each(["companies", "agents", "settlements"])("rejects unauthenticated %s requests and unsupported writes", async (resource) => {
-    expect((await http(`/api/v1/${resource}`)).status).toBe(401);
-    expect((await http(`/api/v1/${resource}`, "invalid")).status).toBe(401);
-    expect((await http(`/api/v1/${resource}`, token, { method: "POST" })).status).toBe(405);
-    const response = await http(`/api/v1/${resource}?page=1&perPage=2`, token);
-    expect(response.status).toBe(200);
-    const result = await response.json();
-    expect(result.ok).toBe(true);
-    expect(result.data.length).toBeLessThanOrEqual(2);
-    expect(result.meta.perPage).toBe(2);
-    expect(response.headers.get("x-request-id")).toBeTruthy();
-  });
-
-  it("enforces scopes, revocation, expiry, and request IDs", async () => {
-    expect((await http("/api/v1/agents", scopeToken)).status).toBe(403);
-    const response = await http("/api/v1/companies", token, { headers: { "x-request-id": prefix } });
-    expect(response.headers.get("x-request-id")).toBe(prefix);
-    await db.apiToken.update({ where: { id: apiTokenIds[2] }, data: { expiresAt: new Date(0) } });
-    expect((await http("/api/v1/companies", scopeToken)).status).toBe(401);
-    await db.apiToken.update({ where: { id: apiTokenIds[2] }, data: { expiresAt: null, revokedAt: new Date() } });
-    expect((await http("/api/v1/companies", scopeToken)).status).toBe(401);
-  });
-
-  it("isolates company and nested agent balances", async () => {
-    const companies = await (await http("/api/v1/companies", restrictedToken)).json();
-    expect(companies.data.map((item: { id: string }) => item.id)).toEqual([companyIds[0]]);
-    const agents = await (await http("/api/v1/agents", restrictedToken)).json();
-    expect(agents.data).toHaveLength(2);
-    for (const agent of agents.data) expect(agent.companies.map((item: { companyId: string }) => item.companyId)).toEqual([companyIds[0]]);
-  });
-
-  it("bounds extreme pagination without a server error", async () => {
-    const response = await http("/api/v1/companies?page=999999999999999999999999999999&perPage=100", token);
-    expect(response.status).toBe(200);
-    const result = await response.json();
-    expect(result.data).toEqual([]);
-  });
-
   it("rejects expired accounts and revoked devices for existing sessions", async () => {
     try {
       await db.user.update({ where: { id: userIds[0] }, data: { expiresAt: new Date(0) } });
       expect((await sessionHttp("/api/database/export?table=users")).status).toBe(401);
-      expect((await http("/api/v1/companies", token)).status).toBe(401);
       await db.user.update({ where: { id: userIds[0] }, data: { expiresAt: null } });
       await db.deviceRegistration.update({ where: { id: deviceId }, data: { revokedAt: new Date() } });
       expect((await sessionHttp("/api/database/export?table=users")).status).toBe(401);
@@ -144,10 +96,7 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
     expect((await http("/api/database/export?table=users")).status).toBe(401);
   });
 
-  it("serves OpenAPI and rejects unauthenticated internal callbacks", async () => {
-    const response = await http("/api/v1/openapi");
-    expect(response.status).toBe(200);
-    expect(Object.keys((await response.json()).paths)).toHaveLength(3);
+  it("rejects unauthenticated internal callbacks", async () => {
     expect((await http("/api/internal/whatsapp/webhook", undefined, { method: "POST", body: "{}" })).status).toBe(401);
   });
 
@@ -317,13 +266,4 @@ describe.skipIf(process.env.RUN_INTEGRATION_TESTS !== "true")("HTTP APIs and per
       await db.backup.deleteMany({ where: { requestedById: userIds[0] } });
     }
   }, 120_000);
-
-  it("does not overdraw rate limits under concurrent requests", async () => {
-    const keyHash = hash(`api-rate:${apiTokenIds[0]}`);
-    await db.loginThrottle.upsert({ where: { keyHash }, create: { keyHash, attempts: 119 }, update: { attempts: 119, windowStart: new Date() } });
-    const responses = await Promise.all(Array.from({ length: 6 }, () => http("/api/v1/companies", token)));
-    expect(responses.filter((response) => response.status === 200)).toHaveLength(1);
-    expect(responses.filter((response) => response.status === 429)).toHaveLength(5);
-    await db.loginThrottle.delete({ where: { keyHash } });
-  });
 });

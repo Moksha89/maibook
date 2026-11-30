@@ -1,7 +1,7 @@
 "use client";
 
 import { clsx } from "clsx";
-import { Building2, ChartNoAxesCombined, Database, FileClock, FileText, Gauge, Globe, IdCard, KeyRound, Layers3, Menu, MessageSquareText, ReceiptIndianRupee, Settings, ShieldCheck, UserRoundCog, Users, WalletCards, X, type LucideIcon } from "lucide-react";
+import { Building2, ChartNoAxesCombined, Database, FileClock, FileText, Gauge, Globe, IdCard, Layers3, Menu, MessageSquareText, ReceiptIndianRupee, Settings, ShieldCheck, UserRoundCog, Users, WalletCards, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -26,7 +26,6 @@ const navigation: { href: string; label: string; icon: LucideIcon; permission: s
   { href: "/audit", label: "Audit logs", icon: FileClock, permission: "audit.read" },
   { href: "/settings", label: "Settings", icon: Settings, permission: "settings.read" },
   { href: "/database", label: "Database", icon: Database, permission: "database.read" },
-  { href: "/api-access", label: "API access", icon: KeyRound, permission: "api_tokens.read" },
 ];
 
 /** Sidebar link: the shell is prefetched as usual, and the full page data is fetched as soon as the pointer or focus lands on it. */

@@ -29,7 +29,6 @@ const permissionDefinitions = {
   settings: ["read", "update"],
   backups: ["read", "create", "download", "restore", "delete"],
   database: ["read", "export", "manage"],
-  api_tokens: ["read", "create", "revoke"],
 } as const;
 
 const adminDeniedModules = new Set(["database"]);
@@ -63,7 +62,7 @@ async function seedRolesAndPermissions() {
 
       const grants = ["superadmin"];
       if (!adminDeniedModules.has(module)) grants.push("admin");
-      if (managerActions.has(action) && !["users", "roles", "settings", "backups", "database", "api_tokens"].includes(module)) {
+      if (managerActions.has(action) && !["users", "roles", "settings", "backups", "database"].includes(module)) {
         grants.push("manager");
       }
       if (employeeActions.has(action) && ["dashboard", "companies", "agents", "ledger", "identifiers", "reports"].includes(module)) {
