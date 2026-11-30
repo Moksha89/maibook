@@ -266,3 +266,20 @@ describe("agent commission (CM)", () => {
     expect(commissionOf({ commissionMode: "COMPANY_PROFIT", commissionPercentage: "10.0000" })).toEqual({ mode: "COMPANY_PROFIT", percentage: 10 });
   });
 });
+
+describe("commission changes apply forward only", () => {
+  it("a settlement uses the CM in force when it is posted; a later CM change does not alter it", () => {
+    const t0 = new Date("2026-11-01T00:00:00Z");
+    const t1 = new Date("2026-11-15T00:00:00Z");
+    const history = [
+      { agentId: "P", splitPercentage: 82, position: 0, effectiveFrom: t0, effectiveTo: t1, commissionMode: "OVERALL", commissionPercentage: 2 },
+      { agentId: "P", splitPercentage: 82, position: 0, effectiveFrom: t1, effectiveTo: null, commissionMode: "OVERALL", commissionPercentage: 5 },
+    ];
+    const cm = (at: Date) => settlementCommissions(100000, agentsAt(history, at), agentSettlementPostings(100000, "SUB_AGENT", agentsAt(history, at)), "SUB_AGENT").map((row) => Number(row.amount.toString()));
+    expect(cm(new Date("2026-11-10T00:00:00Z"))).toEqual([2000]);
+    expect(cm(new Date("2026-11-20T00:00:00Z"))).toEqual([5000]);
+    // CM switched off from t1: later settlements post none, earlier ones keep theirs.
+    const off = [history[0], { ...history[1], commissionMode: null, commissionPercentage: null }];
+    expect(settlementCommissions(100000, agentsAt(off, new Date("2026-11-20T00:00:00Z")), agentSettlementPostings(100000, "SUB_AGENT", agentsAt(off, new Date("2026-11-20T00:00:00Z"))), "SUB_AGENT")).toEqual([]);
+  });
+});
