@@ -14,10 +14,18 @@ import { agentRateTotal, parseAgentSplits, recordIdentifierAgentSet, settlementP
 import { recordIdentifierShare } from "@/lib/services/identifier-share-history";
 import { identifierSchema } from "@/lib/validation/identifier";
 
-async function requireAgentsMatchType(agentIds: string[], type: "AGENT" | "SUB_AGENT") {
-  if (!agentIds.length) return null;
-  const people = await db.agent.findMany({ where: { id: { in: agentIds }, deletedAt: null }, select: { id: true, type: true } });
-  if (people.length !== agentIds.length || people.some((person) => person.type !== type)) {
+async function currentAssignmentAgentIds(identifierId: string) {
+  const rows = await db.identifierAgentAssignment.findMany({ where: { identifierId, effectiveTo: null }, select: { agentId: true } });
+  return rows.map((row) => row.agentId);
+}
+
+/** People already on this ID are kept even if their Agent/Sub-agent flag does not match the ID type (legacy assignments). Newly selected people are still checked. */
+async function requireAgentsMatchType(agentIds: string[], type: "AGENT" | "SUB_AGENT", alreadyAssignedIds: string[] = []) {
+  const allowed = new Set(alreadyAssignedIds);
+  const toCheck = agentIds.filter((id) => !allowed.has(id));
+  if (!toCheck.length) return null;
+  const people = await db.agent.findMany({ where: { id: { in: toCheck }, deletedAt: null }, select: { id: true, type: true } });
+  if (people.length !== toCheck.length || people.some((person) => person.type !== type)) {
     return { status: "error" as const, message: type === "SUB_AGENT" ? "Every selected person must be a sub-agent of this company." : "Every selected person must be an agent of this company." };
   }
   return null;
@@ -86,7 +94,7 @@ export async function updateIdentifierAction(_: ActionState, formData: FormData)
   if (splits.length && companyId) {
     const assigned = await db.companyAgent.findMany({ where: { companyId, agentId: { in: splits.map((row) => row.agentId) } } });
     if (assigned.length !== splits.length || assigned.some((row) => row.removedAt)) return { status: "error", message: "Every selected agent must belong to this company." };
-    const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), parsed.data.type);
+    const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), parsed.data.type, await currentAssignmentAgentIds(existing.id));
     if (typeMismatch) return typeMismatch;
   }
   try {
@@ -156,7 +164,7 @@ export async function assignIdentifierAgentAction(_: ActionState, formData: Form
   if (assigned.length !== splits.length || assigned.some((row) => row.removedAt)) return { status: "error", message: "Every selected agent must belong to this company." };
   const type = String(formData.get("type") || existing.type) === "SUB_AGENT" ? "SUB_AGENT" : "AGENT";
   const agentId = settlementPrimaryAgentId(type, splits);
-  const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), type);
+  const typeMismatch = await requireAgentsMatchType(splits.map((row) => row.agentId), type, await currentAssignmentAgentIds(existing.id));
   if (typeMismatch) return typeMismatch;
   const percentageRate = agentRateTotal(splits);
   const session = await requireSession();
