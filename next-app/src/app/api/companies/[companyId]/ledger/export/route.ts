@@ -31,10 +31,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ comp
     const others = await db.ledgerEntryLine.findMany({ where: { entryId: { in: [...new Set(lines.map((line) => line.entryId))] } }, select: { id: true, entryId: true, agentId: true, agent: { select: { name: true } }, upline: { select: { name: true } } } });
     const byEntry = new Map<string, typeof others>();
     for (const other of others) byEntry.set(other.entryId, [...(byEntry.get(other.entryId) ?? []), other]);
-    const label = (line: { agent: { name: string } | null; upline: { name: string } | null }) => line.agent?.name ?? line.upline?.name ?? "Company";
+    const label = (line: { agent: { name: string } | null; upline: { name: string } | null; entry?: { entryType: string } }) => line.entry?.entryType === "SETTLEMENT" ? company.name : (line.agent?.name ?? line.upline?.name ?? "Company");
     const fmt = (value: { toString(): string }) => Number(value.toString()).toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
     const rows = lines.map((line) => {
-      const counterparty = agentId ? ledgerCounterpartyName(line, byEntry.get(line.entryId) ?? [], line.entry.entryType) : "";
+      const counterparty = line.entry.entryType === "SETTLEMENT" ? company.name : agentId ? ledgerCounterpartyName(line, byEntry.get(line.entryId) ?? [], line.entry.entryType, company.name) : "";
       return [dayStamp(line.entry.entryDate, line.entry.createdAt), counterparty || label(line), line.entry.remarks ?? "", fmt(line.coins), fmt(line.rate), fmt(line.credit), fmt(line.debit), fmt(line.closingBalance)];
     });
     const balance = agentId ? (await db.companyAgent.findFirst({ where: { companyId, agentId }, select: { currentBalance: true } }))?.currentBalance : (await db.companyAgent.aggregate({ where: { companyId, removedAt: null }, _sum: { currentBalance: true } }))._sum.currentBalance;
@@ -43,7 +43,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ comp
     return new Response(new Uint8Array(await renderPng(table)), { headers: { "content-type": "image/png", "content-disposition": `attachment; filename="${name}.png"` } });
   }
   const header = ["Date", "Account", "Type", "Reference", "Coins", "Rate", "Credit", "Debit", "Closing balance", "Remarks"];
-  const rows = lines.map((line) => [dayStamp(line.entry.entryDate, line.entry.createdAt), line.agent?.name ?? line.upline?.name ?? "Company", line.entry.entryType.replaceAll("_", " "), line.entry.reference ?? "", whole(line.coins), line.rate.toString(), whole(line.credit), whole(line.debit), whole(line.closingBalance), line.entry.remarks ?? ""]);
+  const rows = lines.map((line) => [dayStamp(line.entry.entryDate, line.entry.createdAt), line.entry.entryType === "SETTLEMENT" ? company.name : (line.agent?.name ?? line.upline?.name ?? "Company"), line.entry.entryType.replaceAll("_", " "), line.entry.reference ?? "", whole(line.coins), line.rate.toString(), whole(line.credit), whole(line.debit), whole(line.closingBalance), line.entry.remarks ?? ""]);
   const body = `\uFEFF${[header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
   return new Response(body, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}.csv"` } });
 }
