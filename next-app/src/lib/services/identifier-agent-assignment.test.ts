@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { calculateSettlement, effectiveAgentPercentage } from "@/lib/domain/finance";
-import { agentAt, commissionOf, parseAgentSplits, previewCommissionTotal, settlementCommissions, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentShareNames, formatAgentSplits, multiSubAgentShares, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
+import { agentAt, commissionCell, commissionOf, parseAgentSplits, previewCommissionTotal, settlementCommissions, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentShareNames, formatAgentSplits, multiSubAgentShares, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
 
 const at = (iso: string) => new Date(iso);
 
@@ -277,5 +277,19 @@ describe("commission changes apply forward only", () => {
     // CM switched off from t1: later settlements post none, earlier ones keep theirs.
     const off = [history[0], { ...history[1], commissionMode: null, commissionPercentage: null }];
     expect(settlementCommissions(100000, agentsAt(off, new Date("2026-11-20T00:00:00Z")), agentSettlementPostings(100000, "SUB_AGENT", agentsAt(off, new Date("2026-11-20T00:00:00Z"))), "SUB_AGENT")).toEqual([]);
+  });
+});
+
+describe("commission display", () => {
+  it("is blank, never 0, when a settlement has no commission", () => {
+    expect(commissionCell(0)).toBe("");
+    expect(commissionCell("0.00000000")).toBe("");
+    expect(commissionCell(null)).toBe("");
+    expect(commissionCell({ toString: () => "6300.00000000" })).toBe("6300");
+  });
+  it("negative settlements produce no commission rows at all", () => {
+    const splits = [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL" as const, commissionPercentage: 2 }];
+    expect(settlementCommissions(-100000, splits)).toHaveLength(0);
+    expect(settlementCommissions(0, splits)).toHaveLength(0);
   });
 });

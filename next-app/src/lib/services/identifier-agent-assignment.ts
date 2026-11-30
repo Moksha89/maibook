@@ -262,6 +262,13 @@ export function settlementCommissions(amount: DecimalInput, splits: AgentSplit[]
   return result;
 }
 
+/** Report/export cell for a settlement's commission: blank (not "0") when there is none, else whole money. */
+export function commissionCell(value: DecimalLike | null | undefined): string {
+  const n = Number(value == null ? 0 : typeof value === "object" ? value.toString() : value);
+  if (!Number.isFinite(n) || Math.round(Math.abs(n)) === 0) return "";
+  return String(Math.sign(n) * Math.round(Math.abs(n)));
+}
+
 /** Total commission (CM) a settlement of `amount` would post, as a plain number (0 when none or the ID is not ready). Client-safe preview. */
 export function previewCommissionTotal(amount: number, type: "AGENT" | "SUB_AGENT", splits: AgentSplit[], onlyAgentId?: string | null): number {
   if (!Number.isFinite(amount) || amount <= 0 || !splits.some((row) => commissionOf(row))) return 0;
