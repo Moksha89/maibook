@@ -75,8 +75,8 @@ export async function postSettlement(input: PostSettlementInput) {
       const postings = agentSettlementPostings(amount, identifier.type, splits);
       const cashByAgent = new Map(postings.map((row) => [row.agentId, row.cash] as const));
       const postingByAgent = new Map(postings.map((row) => [row.agentId, row] as const));
-      // Agent commission (CM): only for agents we owe on this settlement; payable to them and taken out of company profit.
-      const commissions = settlementCommissions(amount, splits, postings);
+      // Agent commission (CM): normal IDs only for agents we owe; SubAgent IDs in both directions. Payable to the agent, taken out of company profit.
+      const commissions = settlementCommissions(amount, splits, postings, identifier.type);
       const commissionTotal = commissions.reduce((sum, row) => sum.add(row.amount), decimal(0));
       const companyAggregation = await tx.ledgerEntryLine.aggregate({ where: { companyId: input.companyId, accountType: "COMPANY", entry: { deletedAt: null } }, _sum: { cashValue: true } });
       const companyOpening = decimal(companyAggregation._sum.cashValue?.toString() ?? 0);

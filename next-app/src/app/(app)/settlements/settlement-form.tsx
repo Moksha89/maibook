@@ -13,7 +13,7 @@ import { createSettlementAction } from "./actions";
 import { balanceColor } from "@/lib/format";
 import { previewCommissionTotal, type AgentSplit } from "@/lib/services/identifier-agent-assignment";
 
-interface IdentifierOption { id: string; value: string; type: string; agentName: string; splits?: { name: string; percentage: number }[]; cmSplits?: AgentSplit[]; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
+interface IdentifierOption { id: string; value: string; type: string; agentName: string; splits?: { name: string; percentage: number }[]; cmSplits?: AgentSplit[]; primaryAgentId?: string | null; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
 interface CompanyOption { id: string; name: string; identifiers: IdentifierOption[]; uplines: { id: string; name: string; percentageRate: string }[] }
 
 const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
@@ -54,7 +54,7 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
   // Display only: a sub-agent's own % of the total and own share (the remainder above stays the ledger math).
   const shownPercent = isSubAgent ? configured : applied;
   const shownShare = isSubAgent ? round(absolute * configured / 100 * sign) : agentShare;
-  // Agent commission (CM): only when we owe that agent; it is taken out of company profit.
+  // Agent commission (CM): normal IDs only when we owe the agent, sub-agent IDs both ways; taken out of company profit.
   const commission = ready && identifier?.cmSplits ? round(previewCommissionTotal(amount, isSubAgent ? "SUB_AGENT" : "AGENT", identifier.cmSplits)) : 0;
   const agentBalance = Number(identifier?.agentBalance ?? 0);
   // Multi sub-agent: the first row is the primary (P% of total, passes the rest to us); each secondary's S% of total is paid from our share.
@@ -63,7 +63,9 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
   const primaryPassOn = multiSub ? round(amount * (100 - splits[0].percentage) / 100) : 0;
   // agentBalance is the primary agent's balance; for multi sub-agent IDs the primary's own line is its remainder.
   const agentEntry = multiSub ? primaryPassOn : isSubAgent ? agentShare : -agentShare;
-  const balanceAfter = round(agentBalance + agentEntry);
+  // agentBalance is the ID's primary agent; its own commission (payable to it) moves its balance too.
+  const primaryCommission = ready && identifier?.cmSplits && identifier.primaryAgentId ? round(previewCommissionTotal(amount, isSubAgent ? "SUB_AGENT" : "AGENT", identifier.cmSplits, identifier.primaryAgentId)) : 0;
+  const balanceAfter = round(agentBalance + agentEntry - primaryCommission);
   const now = owes(agentEntry);
   const after = owes(balanceAfter);
 
