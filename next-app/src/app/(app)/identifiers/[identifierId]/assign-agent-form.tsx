@@ -9,13 +9,13 @@ import { ActionButton } from "@/components/ui/action-button";
 import { modalLabel } from "@/components/ui/form-styles";
 import type { ActionState } from "@/lib/actions/types";
 import { assignIdentifierAgentAction, unassignIdentifierAgentAction } from "../actions";
-import { emptyAgentRow, identifierTypeOptions, IdentifierAgentRows, rowsMatchingAgents, splitTotal, type AgentSplitRow } from "../identifier-agent-rows";
+import { agentRowFrom, emptyAgentRow, identifierTypeOptions, IdentifierAgentRows, rowsMatchingAgents, splitTotal, type AgentSplitRow } from "../identifier-agent-rows";
 import { SegmentedToggle } from "@/components/ui/toggle";
 
-function AssignAgentBody({ identifierId, type: initialType, agents, current }: { identifierId: string; type: "AGENT" | "SUB_AGENT"; agents: { id: string; name: string; type?: "AGENT" | "SUB_AGENT" }[]; current: { id: string; splitPercentage: number }[] }) {
+function AssignAgentBody({ identifierId, type: initialType, agents, current }: { identifierId: string; type: "AGENT" | "SUB_AGENT"; agents: { id: string; name: string; type?: "AGENT" | "SUB_AGENT" }[]; current: { id: string; splitPercentage: number; commissionMode?: string | null; commissionPercentage?: number | null }[] }) {
   const [state, action, pending] = useModalAction(assignIdentifierAgentAction, {} as ActionState);
   const [type, setType] = useState<"AGENT" | "SUB_AGENT">(initialType);
-  const [agentRows, setAgentRows] = useState<AgentSplitRow[]>(current.length ? current.map((agent) => ({ agentId: agent.id, split: String(agent.splitPercentage) })) : [emptyAgentRow()]);
+  const [agentRows, setAgentRows] = useState<AgentSplitRow[]>(current.length ? current.map(agentRowFrom) : [emptyAgentRow()]);
   const agentsOk = splitTotal(agentRows);
   const currentIds = new Set(agentRows.map((row) => row.agentId).filter(Boolean));
   const agentsForType = agents.filter((agent) => (agent.type ?? "AGENT") === type || currentIds.has(agent.id));
@@ -37,7 +37,7 @@ function AssignAgentBody({ identifierId, type: initialType, agents, current }: {
   );
 }
 
-export function AssignAgentButton({ identifierId, identifierValue, type, agents, current = [] }: { identifierId: string; identifierValue: string; type: "AGENT" | "SUB_AGENT"; agents: { id: string; name: string; type?: "AGENT" | "SUB_AGENT" }[]; current?: { id: string; splitPercentage: number }[] }) {
+export function AssignAgentButton({ identifierId, identifierValue, type, agents, current = [] }: { identifierId: string; identifierValue: string; type: "AGENT" | "SUB_AGENT"; agents: { id: string; name: string; type?: "AGENT" | "SUB_AGENT" }[]; current?: { id: string; splitPercentage: number; commissionMode?: string | null; commissionPercentage?: number | null }[] }) {
   return (
     <FormModal compact size="md" trigger="Assign agent" title={`Assign agents to ${identifierValue}`} triggerClassName="!size-7 [&_svg]:!size-3.5">
       <AssignAgentBody identifierId={identifierId} type={type} agents={agents} current={current} />

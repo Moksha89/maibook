@@ -11,8 +11,9 @@ import { modalField, modalLabel } from "@/components/ui/form-styles";
 import type { ActionState } from "@/lib/actions/types";
 import { createSettlementAction } from "./actions";
 import { balanceColor } from "@/lib/format";
+import { previewCommissionTotal, type AgentSplit } from "@/lib/services/identifier-agent-assignment";
 
-interface IdentifierOption { id: string; value: string; type: string; agentName: string; splits?: { name: string; percentage: number }[]; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
+interface IdentifierOption { id: string; value: string; type: string; agentName: string; splits?: { name: string; percentage: number }[]; cmSplits?: AgentSplit[]; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
 interface CompanyOption { id: string; name: string; identifiers: IdentifierOption[]; uplines: { id: string; name: string; percentageRate: string }[] }
 
 const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
@@ -53,6 +54,8 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
   // Display only: a sub-agent's own % of the total and own share (the remainder above stays the ledger math).
   const shownPercent = isSubAgent ? configured : applied;
   const shownShare = isSubAgent ? round(absolute * configured / 100 * sign) : agentShare;
+  // Agent commission (CM): only when we owe that agent; it is taken out of company profit.
+  const commission = ready && identifier?.cmSplits ? round(previewCommissionTotal(amount, isSubAgent ? "SUB_AGENT" : "AGENT", identifier.cmSplits)) : 0;
   const agentBalance = Number(identifier?.agentBalance ?? 0);
   // Multi sub-agent: the first row is the primary (P% of total, passes the rest to us); each secondary's S% of total is paid from our share.
   const splits = identifier?.splits ?? [];
@@ -88,7 +91,8 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
         <div className="grid grid-cols-4 bg-white px-3 py-2" style={{ columnGap: 12 }}>
           <Stat label="Agent share" value={ready ? (multiSub ? splits.map((row) => money(round(absolute * row.percentage / 100 * sign))).join(" · ") : money(shownShare)) : "-"} />
           <Stat label="Upline share" value={ready ? money(uplineShare) : "-"} />
-          <Stat label="Company share" value={ready ? money(companyShare) : "-"} />
+          {commission ? <Stat label="Commission" value={money(commission)} tone="#8a6012" /> : null}
+          <Stat label="Company share" value={ready ? money(round(companyShare - commission)) : "-"} />
           <Stat label="Agent balance after" value={ready ? money(balanceAfter) : "-"} tone={ready ? balanceColor(balanceAfter) : undefined} />
         </div>
         {ready && multiSub ? (

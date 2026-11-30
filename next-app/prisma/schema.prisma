@@ -525,6 +525,8 @@ model Settlement {
   agentShare         Decimal            @map("agent_share") @db.Decimal(30, 8)
   companyShare       Decimal            @map("company_share") @db.Decimal(30, 8)
   uplineShare        Decimal            @default(0) @map("upline_share") @db.Decimal(30, 8)
+  /// Total agent commission (CM) posted with this settlement; already deducted from companyShare.
+  commission         Decimal            @default(0) @db.Decimal(30, 8)
   status             SettlementStatus   @default(POSTED)
   remarks            String?
   idempotencyKey     String             @unique @map("idempotency_key")
@@ -1034,6 +1036,9 @@ model IdentifierAgentAssignment {
   splitPercentage Decimal         @default(100) @map("split_percentage") @db.Decimal(7, 4)
   /// Order within one assignment set (0 = first row). For SubAgent IDs row 0 is the primary sub-agent, the rest are secondaries.
   position        Int             @default(0)
+  /// Optional agent commission (CM): "OVERALL" = % of the total settlement, "COMPANY_PROFIT" = % of our share before upline. Only posted when we owe the agent.
+  commissionMode       String?  @map("commission_mode")
+  commissionPercentage Decimal? @map("commission_percentage") @db.Decimal(7, 4)
   effectiveFrom   DateTime        @default(now()) @map("effective_from") @db.Timestamptz(6)
   effectiveTo     DateTime?       @map("effective_to") @db.Timestamptz(6)
   createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)

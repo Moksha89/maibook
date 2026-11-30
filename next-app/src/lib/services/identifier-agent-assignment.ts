@@ -4,8 +4,20 @@ import { decimal, effectiveAgentPercentage, type DecimalInput } from "@/lib/doma
 
 type Tx = Prisma.TransactionClient;
 
-export type AgentSplit = { agentId: string; splitPercentage: number };
-export type AgentAssignmentRow = { effectiveFrom: Date; effectiveTo?: Date | null; agentId: string | null; splitPercentage?: number | string | { toString(): string } | null; position?: number | null };
+/** Agent commission (CM): OVERALL = % of the total settlement; COMPANY_PROFIT = % of our share (total − agent shares) before upline. */
+export type CommissionMode = "OVERALL" | "COMPANY_PROFIT";
+export const commissionModes: CommissionMode[] = ["OVERALL", "COMPANY_PROFIT"];
+export type AgentSplit = { agentId: string; splitPercentage: number; commissionMode?: CommissionMode | null; commissionPercentage?: number | null };
+type DecimalLike = number | string | { toString(): string };
+export type AgentAssignmentRow = { effectiveFrom: Date; effectiveTo?: Date | null; agentId: string | null; splitPercentage?: DecimalLike | null; position?: number | null; commissionMode?: string | null; commissionPercentage?: DecimalLike | null };
+
+/** Normalised commission of a stored/parsed row: null when off or invalid. */
+export function commissionOf(row: { commissionMode?: string | null; commissionPercentage?: DecimalLike | null }): { mode: CommissionMode; percentage: number } | null {
+  if (!row.commissionMode || !commissionModes.includes(row.commissionMode as CommissionMode) || row.commissionPercentage == null || row.commissionPercentage === "") return null;
+  const percentage = Number(typeof row.commissionPercentage === "object" ? row.commissionPercentage.toString() : row.commissionPercentage);
+  if (!Number.isFinite(percentage) || percentage <= 0) return null;
+  return { mode: row.commissionMode as CommissionMode, percentage: Math.round(percentage * 10000) / 10000 };
+}
 
 const asPercent = (value: AgentAssignmentRow["splitPercentage"]) => {
   const n = value == null || value === "" ? 100 : Number(typeof value === "object" ? value.toString() : value);
@@ -33,6 +45,12 @@ export function validateAgentSplits(rows: AgentSplit[]): { ok: true } | { ok: fa
       return { ok: false, message: "Each percentage must be greater than 0 and at most 100." };
     }
   }
+  for (const row of rows) {
+    if (row.commissionMode == null) continue;
+    if (!commissionModes.includes(row.commissionMode)) return { ok: false, message: "Choose Overall or Company profit for each commission." };
+    const pct = Number(row.commissionPercentage);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return { ok: false, message: "Each commission % must be greater than 0 and at most 100." };
+  }
   const total = agentRateTotal(rows);
   if (total > 100) return { ok: false, message: `Agent percentages cannot exceed 100% (currently ${total}%).` };
   return { ok: true };
@@ -41,13 +59,17 @@ export function validateAgentSplits(rows: AgentSplit[]): { ok: true } | { ok: fa
 export function parseAgentSplits(formData: FormData): { ok: true; splits: AgentSplit[] } | { ok: false; message: string } {
   const ids = formData.getAll("agentIds").map(String);
   const pcts = formData.getAll("agentSplits").map(String);
+  const modes = formData.getAll("agentCommissionModes").map(String);
+  const cms = formData.getAll("agentCommissionPcts").map(String);
   const rows: AgentSplit[] = [];
   for (let index = 0; index < Math.max(ids.length, pcts.length); index += 1) {
     const agentId = (ids[index] || "").trim();
     const raw = (pcts[index] || "").trim();
     if (!agentId && !raw) continue;
     if (!agentId) return { ok: false, message: "Select an agent for each row." };
-    rows.push({ agentId, splitPercentage: Number(raw) });
+    const mode = (modes[index] || "").trim();
+    const cm = (cms[index] || "").trim();
+    rows.push(mode ? { agentId, splitPercentage: Number(raw), commissionMode: mode as CommissionMode, commissionPercentage: cm === "" ? Number.NaN : Number(cm) } : { agentId, splitPercentage: Number(raw) });
   }
   const checked = validateAgentSplits(rows);
   if (!checked.ok) return checked;
@@ -213,10 +235,46 @@ export function agentSettlementPostings(amount: DecimalInput, type: "AGENT" | "S
   return rows;
 }
 
+export type AgentCommission = { agentId: string; mode: CommissionMode; percentage: number; base: ReturnType<typeof decimal>; amount: ReturnType<typeof decimal> };
+
+/**
+ * Agent commission (CM) for a settlement, one item per agent with CM on and money owed to them.
+ * Only when we owe the agent on this settlement (its ledger cash is negative = payable); if the agent owes us, nothing.
+ * OVERALL: CM% × |total settlement|. COMPANY_PROFIT: CM% × our share before upline = |total| × (100 − Σ agent %)/100.
+ * Amounts are positive magnitudes; posting makes them payable to the agent and deducts them from company profit.
+ */
+export function settlementCommissions(amount: DecimalInput, splits: AgentSplit[], postings: { agentId: string; cash: ReturnType<typeof decimal> }[]): AgentCommission[] {
+  const total = decimal(amount).abs();
+  const ours = total.mul(decimal(100).sub(agentRateTotal(splits))).div(100);
+  const cashByAgent = new Map(postings.map((row) => [row.agentId, row.cash] as const));
+  const result: AgentCommission[] = [];
+  for (const row of splits) {
+    const cm = commissionOf(row);
+    const cash = cashByAgent.get(row.agentId);
+    if (!cm || !cash || !cash.isNegative()) continue;
+    const base = (cm.mode === "OVERALL" ? total : ours).toDecimalPlaces(8);
+    const value = base.mul(cm.percentage).div(100).toDecimalPlaces(8);
+    if (value.gt(0)) result.push({ agentId: row.agentId, mode: cm.mode, percentage: cm.percentage, base, amount: value });
+  }
+  return result;
+}
+
+/** Total commission (CM) a settlement of `amount` would post, as a plain number (0 when none or the ID is not ready). Client-safe preview. */
+export function previewCommissionTotal(amount: number, type: "AGENT" | "SUB_AGENT", splits: AgentSplit[]): number {
+  if (!Number.isFinite(amount) || amount === 0 || !splits.some((row) => commissionOf(row))) return 0;
+  try {
+    const rows = settlementCommissions(amount, splits, agentSettlementPostings(amount, type, splits));
+    return Number(rows.reduce((sum, row) => sum.add(row.amount), decimal(0)).toString());
+  } catch {
+    return 0;
+  }
+}
+
 /** Order-sensitive comparison: for SubAgent IDs the first row is the primary, so a reorder is a real change. */
 export function sameAgentList(left: AgentSplit[], right: AgentSplit[]) {
   if (left.length !== right.length) return false;
-  return left.every((row, index) => row.agentId === right[index].agentId && round4(row.splitPercentage) === round4(right[index].splitPercentage));
+  const cmKey = (row: AgentSplit) => { const cm = commissionOf(row); return cm ? `${cm.mode}:${cm.percentage}` : ""; };
+  return left.every((row, index) => row.agentId === right[index].agentId && round4(row.splitPercentage) === round4(right[index].splitPercentage) && cmKey(row) === cmKey(right[index]));
 }
 
 export function sameAgentSet(left: AgentSplit[], right: AgentSplit[]) {
@@ -233,7 +291,8 @@ export function agentsAt(history: AgentAssignmentRow[], at: Date): AgentSplit[] 
     const start = row.effectiveFrom.getTime();
     const end = row.effectiveTo ? row.effectiveTo.getTime() : Number.POSITIVE_INFINITY;
     if (start <= at.getTime() && at.getTime() < end && row.agentId) {
-      result.push({ agentId: row.agentId, splitPercentage: asPercent(row.splitPercentage) });
+      const cm = commissionOf(row);
+      result.push(cm ? { agentId: row.agentId, splitPercentage: asPercent(row.splitPercentage), commissionMode: cm.mode, commissionPercentage: cm.percentage } : { agentId: row.agentId, splitPercentage: asPercent(row.splitPercentage) });
     }
   }
   return result;
@@ -252,7 +311,7 @@ export async function recordIdentifierAgentSet(tx: Tx, identifierId: string, spl
     where: { identifierId, effectiveTo: null },
     orderBy: [{ effectiveFrom: "asc" }, { position: "asc" }],
   });
-  const current: AgentSplit[] = open.map((row) => ({ agentId: row.agentId, splitPercentage: asPercent(row.splitPercentage) }));
+  const current: AgentSplit[] = open.map((row) => { const cm = commissionOf(row); return { agentId: row.agentId, splitPercentage: asPercent(row.splitPercentage), commissionMode: cm?.mode ?? null, commissionPercentage: cm?.percentage ?? null }; });
   if (sameAgentList(current, splits)) return { changed: false };
   for (const row of open) {
     if (row.effectiveFrom.getTime() >= at.getTime()) {
@@ -262,7 +321,8 @@ export async function recordIdentifierAgentSet(tx: Tx, identifierId: string, spl
     await tx.identifierAgentAssignment.update({ where: { id: row.id }, data: { effectiveTo: at } });
   }
   for (const [position, row] of splits.entries()) {
-    await tx.identifierAgentAssignment.create({ data: { identifierId, agentId: row.agentId, splitPercentage: row.splitPercentage, position, effectiveFrom: at } });
+    const cm = commissionOf(row);
+    await tx.identifierAgentAssignment.create({ data: { identifierId, agentId: row.agentId, splitPercentage: row.splitPercentage, position, effectiveFrom: at, commissionMode: cm?.mode ?? null, commissionPercentage: cm?.percentage ?? null } });
   }
   return { changed: true };
 }

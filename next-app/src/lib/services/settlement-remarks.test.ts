@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { settlementRemark } from "./settlement-remarks";
+import { commissionRemark, settlementRemark } from "./settlement-remarks";
 
 describe("settlementRemark", () => {
   it("uses exactly 'Settlement <ID>' when no remark is given, for single and multi sub-agent IDs alike", () => {
@@ -14,5 +14,11 @@ describe("settlementRemark", () => {
     expect(settlementRemark(" PAID IN CASH ", "UPENDRAVL")).toBe("PAID IN CASH");
     expect(settlementRemark("PAID IN CASH", "UPENDRAVL")).not.toContain("Settlement");
     expect(settlementRemark("", "UPENDRAVL")).toBe("Settlement UPENDRAVL");
+  });
+});
+
+describe("commissionRemark", () => {
+  it("labels the commission entry with the ID name", () => {
+    expect(commissionRemark("E2E-CM1")).toBe("Commission E2E-CM1");
   });
 });

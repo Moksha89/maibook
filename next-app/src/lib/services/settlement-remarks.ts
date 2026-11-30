@@ -3,3 +3,8 @@ export function settlementRemark(remarks: string | null | undefined, identifierV
   const text = (remarks ?? "").trim();
   return text || `Settlement ${identifierValue}`;
 }
+
+/** Ledger description of an agent commission (CM) entry posted with a settlement. */
+export function commissionRemark(identifierValue: string) {
+  return `Commission ${identifierValue}`;
+}

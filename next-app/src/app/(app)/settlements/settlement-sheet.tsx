@@ -4,6 +4,8 @@ import { useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import { Check, MessageSquare, X } from "lucide-react";
+
+import { previewCommissionTotal, type AgentSplit } from "@/lib/services/identifier-agent-assignment";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { ActionState } from "@/lib/actions/types";
@@ -12,7 +14,9 @@ import { createSettlementAction } from "./actions";
 export interface SheetRow { id: string; value: string;
   type: string; companyId: string; companyName: string; agentName: string; siteName: string; appliedPercent: number;
   /** Multi sub-agent IDs: each sub-agent's own % of the total (first = primary). */
-  parts?: { name: string; percent: number }[] }
+  parts?: { name: string; percent: number }[];
+  /** Present when any agent on the ID has commission (CM) on. */
+  cmSplits?: AgentSplit[] }
 
 const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
 
@@ -25,6 +29,7 @@ function Row({ row }: { row: SheetRow }) {
   const amount = Number(amountText);
   const valid = amountText.trim() !== "" && Number.isFinite(amount) && amount !== 0;
   const share = valid ? Math.round(amount * row.appliedPercent) / 100 || 0 : null;
+  const commission = valid && row.cmSplits ? previewCommissionTotal(amount, row.type === "SUB_AGENT" ? "SUB_AGENT" : "AGENT", row.cmSplits) : 0;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,6 +60,7 @@ function Row({ row }: { row: SheetRow }) {
         {row.parts ? row.parts.map((part) => <div key={part.name}><span className="text-[#647386]">{part.percent.toFixed(2)}%</span>{valid ? <span className="ml-2 font-semibold text-[#10233f]">{money(Math.round(amount * part.percent) / 100 || 0)}</span> : null}</div>) : <>
         <span className="text-[#647386]">{row.appliedPercent.toFixed(2)}%</span>
         {share !== null ? <span className="ml-2 font-semibold text-[#10233f]">{money(share)}</span> : null}</>}
+        {commission ? <div className="text-[10px] font-semibold text-[#8a6012]">CM {money(Math.round(commission))}</div> : null}
       </td>
       <td className="px-3 py-1.5">
         <form onSubmit={submit} className="flex items-center justify-end gap-1.5">

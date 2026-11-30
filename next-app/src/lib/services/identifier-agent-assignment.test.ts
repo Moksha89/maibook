@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { calculateSettlement, effectiveAgentPercentage } from "@/lib/domain/finance";
-import { agentAt, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentShareNames, formatAgentSplits, multiSubAgentShares, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
+import { agentAt, commissionOf, parseAgentSplits, previewCommissionTotal, settlementCommissions, agentRateTotal, agentSettlementPostings, agentsAt, formatAgentShareNames, formatAgentSplits, multiSubAgentShares, sameAgentList, sameAgentSet, settlementPrimaryAgentId, splitWholeAmount, subAgentBreakdown, validateAgentSplits } from "./identifier-agent-assignment";
 
 const at = (iso: string) => new Date(iso);
 
@@ -208,3 +208,50 @@ describe("multi sub-agent rule (primary + secondaries)", () => {
 function asRows(rows: ReturnType<typeof agentSettlementPostings>) {
   return rows.map((row) => ({ agentId: row.agentId, coins: Number(row.coins.toString()), rate: Number(row.rate.toString()), cash: Number(row.cash.toString()) }));
 }
+
+describe("agent commission (CM)", () => {
+  const cmTotal = (amount: number, type: "AGENT" | "SUB_AGENT", splits: Parameters<typeof settlementCommissions>[1]) =>
+    settlementCommissions(amount, splits, agentSettlementPostings(amount, type, splits)).map((row) => ({ agentId: row.agentId, base: Number(row.base.toString()), amount: Number(row.amount.toString()) }));
+
+  it("Overall: CM% of the total settlement when we owe the agent (normal ID, 1 lakh, agent 40%, CM 2%)", () => {
+    expect(cmTotal(100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }])).toEqual([{ agentId: "A", base: 100000, amount: 2000 }]);
+  });
+
+  it("Company profit: CM% of our share before upline (normal ID, 1 lakh, agent 40% → ours 60,000, CM 10% = 6,000)", () => {
+    expect(cmTotal(100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "COMPANY_PROFIT", commissionPercentage: 10 }])).toEqual([{ agentId: "A", base: 60000, amount: 6000 }]);
+  });
+
+  it("no commission when the agent owes us", () => {
+    expect(cmTotal(-100000, "AGENT", [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }])).toEqual([]);
+    // Sub-agent primary on a positive settlement owes us its remainder: no CM; the secondary we pay gets CM on our 13,000.
+    expect(cmTotal(100000, "SUB_AGENT", [
+      { agentId: "P", splitPercentage: 82, commissionMode: "OVERALL", commissionPercentage: 2 },
+      { agentId: "S", splitPercentage: 5, commissionMode: "COMPANY_PROFIT", commissionPercentage: 10 },
+    ])).toEqual([{ agentId: "S", base: 13000, amount: 1300 }]);
+  });
+
+  it("negative sub-agent settlement: we owe the primary (CM applies), the secondary owes us (no CM)", () => {
+    expect(cmTotal(-100000, "SUB_AGENT", [
+      { agentId: "P", splitPercentage: 82, commissionMode: "OVERALL", commissionPercentage: 2 },
+      { agentId: "S", splitPercentage: 5, commissionMode: "OVERALL", commissionPercentage: 1 },
+    ])).toEqual([{ agentId: "P", base: 100000, amount: 2000 }]);
+  });
+
+  it("agents without CM post nothing; preview total matches", () => {
+    expect(cmTotal(100000, "AGENT", [{ agentId: "A", splitPercentage: 40 }])).toEqual([]);
+    expect(previewCommissionTotal(100000, "AGENT", [{ agentId: "A", splitPercentage: 30, commissionMode: "OVERALL", commissionPercentage: 2 }, { agentId: "B", splitPercentage: 10, commissionMode: "COMPANY_PROFIT", commissionPercentage: 5 }])).toBe(5000);
+    expect(previewCommissionTotal(0, "AGENT", [{ agentId: "A", splitPercentage: 30, commissionMode: "OVERALL", commissionPercentage: 2 }])).toBe(0);
+  });
+
+  it("parses, validates and compares CM per row", () => {
+    const form = new FormData();
+    for (const [id, pct, mode, cm] of [["A", "40", "OVERALL", "2"], ["B", "10", "", ""]]) { form.append("agentIds", id); form.append("agentSplits", pct); form.append("agentCommissionModes", mode); form.append("agentCommissionPcts", cm); }
+    const parsed = parseAgentSplits(form);
+    expect(parsed).toEqual({ ok: true, splits: [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }, { agentId: "B", splitPercentage: 10 }] });
+    expect(validateAgentSplits([{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: Number.NaN }]).ok).toBe(false);
+    expect(validateAgentSplits([{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 101 }]).ok).toBe(false);
+    expect(sameAgentList([{ agentId: "A", splitPercentage: 40 }], [{ agentId: "A", splitPercentage: 40, commissionMode: "OVERALL", commissionPercentage: 2 }])).toBe(false);
+    expect(sameAgentList([{ agentId: "A", splitPercentage: 40, commissionMode: null, commissionPercentage: null }], [{ agentId: "A", splitPercentage: 40 }])).toBe(true);
+    expect(commissionOf({ commissionMode: "COMPANY_PROFIT", commissionPercentage: "10.0000" })).toEqual({ mode: "COMPANY_PROFIT", percentage: 10 });
+  });
+});

@@ -11,15 +11,15 @@ import { Input, Select } from "@/components/ui/input";
 import { FormFooter } from "@/components/ui/form-footer";
 import type { ActionState } from "@/lib/actions/types";
 import { updateIdentifierAction } from "./actions";
-import { emptyAgentRow, identifierTypeOptions, IdentifierAgentRows, rowsMatchingAgents, splitTotal, type AgentSplitRow } from "./identifier-agent-rows";
+import { agentRowFrom, emptyAgentRow, identifierTypeOptions, IdentifierAgentRows, rowsMatchingAgents, splitTotal, type AgentSplitRow } from "./identifier-agent-rows";
 import { SegmentedToggle } from "@/components/ui/toggle";
 
-export function EditIdentifierForm({ identifier, companies = [] }: { identifier: { id: string; value: string; type: "AGENT" | "SUB_AGENT"; percentageRate: string; companyId?: string | null; agents?: { id: string; splitPercentage: number }[] }; companies?: { id: string; name: string; agents: { id: string; name: string; type?: "AGENT" | "SUB_AGENT" }[] }[] }) {
+export function EditIdentifierForm({ identifier, companies = [] }: { identifier: { id: string; value: string; type: "AGENT" | "SUB_AGENT"; percentageRate: string; companyId?: string | null; agents?: { id: string; splitPercentage: number; commissionMode?: string | null; commissionPercentage?: number | null }[] }; companies?: { id: string; name: string; agents: { id: string; name: string; type?: "AGENT" | "SUB_AGENT" }[] }[] }) {
   const [state, action, pending] = useModalAction(updateIdentifierAction, {} as ActionState);
   const [companyId, setCompanyId] = useState(identifier.companyId ?? "");
   const [type, setType] = useState<"AGENT" | "SUB_AGENT">(identifier.type);
   const initialRows: AgentSplitRow[] = identifier.agents?.length
-    ? identifier.agents.map((agent) => ({ agentId: agent.id, split: String(agent.splitPercentage) }))
+    ? identifier.agents.map(agentRowFrom)
     : [emptyAgentRow()];
   const [agentRows, setAgentRows] = useState<AgentSplitRow[]>(initialRows);
   const assignedIds = new Set((identifier.agents ?? []).map((agent) => agent.id));
