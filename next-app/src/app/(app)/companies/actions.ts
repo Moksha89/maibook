@@ -29,12 +29,13 @@ export async function createCompanyAction(_: ActionState, formData: FormData): P
         normalizedName: normalizeName(parsed.data.name),
         slug: slugify(parsed.data.name),
         code: parsed.data.code || null,
+        companyType: parsed.data.companyType,
         contactPhone: parsed.data.contactPhone || null,
         contactEmail: parsed.data.contactEmail || null,
         notes: parsed.data.notes || null,
         currency: parsed.data.currency,
         defaultRate: parsed.data.defaultRate === "" || parsed.data.defaultRate === undefined ? null : parsed.data.defaultRate,
-        auditLogs: { create: { actorId: session.userId, action: "company.create", entityType: "Company", requestId: randomUUID(), newValues: { name: parsed.data.name, code: parsed.data.code } } },
+        auditLogs: { create: { actorId: session.userId, action: "company.create", entityType: "Company", requestId: randomUUID(), newValues: { name: parsed.data.name, code: parsed.data.code, companyType: parsed.data.companyType } } },
       },
     });
     revalidatePath("/", "layout");
@@ -77,6 +78,7 @@ export async function updateCompanyAction(_: ActionState, formData: FormData): P
         name: parsed.data.name,
         normalizedName: normalizeName(parsed.data.name),
         code: parsed.data.code || null,
+        companyType: formData.has("companyType") ? parsed.data.companyType : undefined,
         contactPhone: formData.has("contactPhone") ? parsed.data.contactPhone || null : undefined,
         contactEmail: formData.has("contactEmail") ? parsed.data.contactEmail || null : undefined,
         notes: parsed.data.notes || null,
@@ -85,7 +87,7 @@ export async function updateCompanyAction(_: ActionState, formData: FormData): P
         reportHeader: formData.has("reportHeader") ? parsed.data.reportHeader || null : undefined,
         reportFooter: formData.has("reportFooter") ? parsed.data.reportFooter || null : undefined,
         createdAt: formData.has("createdAt") && parsed.data.createdAt && existing.createdAt.toISOString().slice(0, 10) !== parsed.data.createdAt.toISOString().slice(0, 10) ? parsed.data.createdAt : undefined,
-        auditLogs: { create: { actorId: session.userId, action: "company.update", entityType: "Company", requestId: randomUUID(), oldValues: { name: existing.name, code: existing.code, currency: existing.currency, defaultRate: existing.defaultRate?.toString() ?? null }, newValues: { name: parsed.data.name, code: parsed.data.code || null, currency: parsed.data.currency, defaultRate } } },
+        auditLogs: { create: { actorId: session.userId, action: "company.update", entityType: "Company", requestId: randomUUID(), oldValues: { name: existing.name, code: existing.code, companyType: existing.companyType, currency: existing.currency, defaultRate: existing.defaultRate?.toString() ?? null }, newValues: { name: parsed.data.name, code: parsed.data.code || null, companyType: parsed.data.companyType ?? existing.companyType, currency: parsed.data.currency, defaultRate } } },
       },
     });
   } catch (error) {

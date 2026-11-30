@@ -13,6 +13,11 @@ enum UserStatus {
   EXPIRED
 }
 
+enum CompanyType {
+  SELF
+  WHATSAPP
+}
+
 enum CompanyStatus {
   ACTIVE
   INACTIVE
@@ -345,6 +350,8 @@ model Company {
   slug               String             @unique
   code               String?            @unique
   status             CompanyStatus      @default(ACTIVE)
+  /// SELF or WHATSAPP. WhatsApp = the standard company interface; existing companies default to WHATSAPP.
+  companyType        CompanyType        @default(WHATSAPP) @map("company_type")
   currency           String             @default("INR") @db.Char(3)
   defaultRate        Decimal?           @map("default_rate") @db.Decimal(20, 8)
   reportHeader       String?            @map("report_header")
