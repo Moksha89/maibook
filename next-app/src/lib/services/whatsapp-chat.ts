@@ -144,6 +144,31 @@ export async function upsertChatMeta(connectionId: string, chats: { jid: string;
   }
 }
 
+/**
+ * Saved address-book names from the phone. Only renames chats that already exist (never creates rows),
+ * skips groups, and only ever writes a real name, so a name is never replaced by a bare number.
+ */
+export async function applyContactNames(connectionId: string, contacts: { jid: string; phoneJid?: string | null; name: string }[]) {
+  const byKey = new Map<string, string>();
+  for (const contact of contacts) {
+    const name = realName(contact.name);
+    if (!name || !contact.jid || isGroupJid(contact.jid)) continue;
+    byKey.set(contact.jid, name);
+    if (contact.phoneJid && !byKey.has(contact.phoneJid)) byKey.set(contact.phoneJid, name);
+  }
+  if (!byKey.size) return 0;
+  const keys = [...byKey.keys()];
+  const rows = await db.whatsAppChat.findMany({ where: { connectionId, isGroup: false, OR: [{ jid: { in: keys } }, { phoneJid: { in: keys } }] }, select: { id: true, jid: true, phoneJid: true, name: true } });
+  let renamed = 0;
+  for (const row of rows) {
+    const name = byKey.get(row.jid) || (row.phoneJid ? byKey.get(row.phoneJid) : undefined);
+    if (!name || name === row.name) continue;
+    await db.whatsAppChat.update({ where: { id: row.id }, data: { name } });
+    renamed += 1;
+  }
+  return renamed;
+}
+
 /** Fill in phone numbers for LID chats from the session's stored LID↔phone mappings (read-only bridge call). */
 const lidCheckedAt = new Map<string, number>();
 export async function resolveLidChats(connection: { id: string; sessionKey: string; status: string }, force = false) {

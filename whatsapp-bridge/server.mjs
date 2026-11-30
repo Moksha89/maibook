@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import pino from "pino";
 import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
-import { attachChatHandlers, getRawMessage, listChats, listMessages, rememberLidMapping, snapshot, storeFor, syncHistory } from "./chat-history.mjs";
+import { attachChatHandlers, getRawMessage, listChats, listMessages, rememberLidMapping, savedContacts, snapshot, storeFor, syncHistory } from "./chat-history.mjs";
 
 const TOKEN = process.env.BRIDGE_TOKEN || "";
 const HOST = process.env.BRIDGE_HOST || "127.0.0.1";
@@ -302,6 +302,26 @@ const server = http.createServer(async (request, response) => {
         }
       }
       return send(200, { mappings });
+    }
+    const resync = /^\/v1\/sessions\/([^/]+)\/resync-contacts$/.exec(url.pathname);
+    if (request.method === "POST" && resync) {
+      // One-off read of the phone's saved contact names (app-state collection critical_unblock_low). Sends no messages.
+      const sessionKey = decodeURIComponent(resync[1]);
+      if (!validKey(sessionKey)) return send(400, { error: "Invalid session key" });
+      const state = sessions.get(sessionKey);
+      if (!state?.sock || state.status !== "CONNECTED" || typeof state.sock.resyncAppState !== "function") { const error = new Error("WhatsApp is not connected."); error.status = 409; throw error; }
+      const before = savedContacts(sessionKey).length;
+      let failed = null;
+      try {
+        await Promise.race([
+          state.sock.resyncAppState(["critical_unblock_low"], false),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), 90_000)),
+        ]);
+      } catch (error) {
+        failed = error instanceof Error ? error.message.slice(0, 200) : "failed";
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      return send(failed ? 502 : 200, { ok: !failed, error: failed, savedBefore: before, savedAfter: savedContacts(sessionKey).length, status: sessions.get(sessionKey)?.status || null });
     }
     const history = /^\/v1\/sessions\/([^/]+)\/sync-history$/.exec(url.pathname);
     if (request.method === "POST" && history) {

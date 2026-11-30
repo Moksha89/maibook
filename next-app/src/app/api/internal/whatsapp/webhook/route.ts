@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 
 import { hashToken } from "@/lib/auth/crypto";
 import { db } from "@/lib/db";
-import { asAck, updateChatAck, upsertChatMessages, upsertChatMeta } from "@/lib/services/whatsapp-chat";
+import { applyContactNames, asAck, updateChatAck, upsertChatMessages, upsertChatMeta } from "@/lib/services/whatsapp-chat";
 import { z } from "zod";
 
 /** Long text is cut instead of failing the whole batch. */
@@ -29,6 +29,11 @@ const chatSchema = z.object({
   isGroup: z.boolean().optional(),
   unreadCount: z.number().int().min(0).max(100_000).optional().nullable(),
 });
+const contactSchema = z.object({
+  jid: z.string().min(1).max(200),
+  phoneJid: z.string().max(200).optional().nullable(),
+  name: text(200),
+});
 /** Keep the valid rows of a batch; one odd message must not drop the other 99. */
 function validRows<T>(schema: z.ZodType<T>, rows: unknown[] | undefined) {
   const kept: T[] = [];
@@ -39,10 +44,11 @@ function validRows<T>(schema: z.ZodType<T>, rows: unknown[] | undefined) {
 }
 const payloadSchema = z.object({
   sessionKey: z.string().min(1).max(200),
-  event: z.enum(["chat_messages", "chats", "message_ack"]).optional(),
+  event: z.enum(["chat_messages", "chats", "contacts", "message_ack"]).optional(),
   source: z.string().max(40).optional(),
   messages: z.array(z.unknown()).max(1000).optional(),
   chats: z.array(z.unknown()).max(5000).optional(),
+  contacts: z.array(z.unknown()).max(5000).optional(),
   status: z.enum(["DISCONNECTED", "INITIALIZING", "QR_READY", "CONNECTED", "FAILED"]).optional(),
   messageId: z.string().min(4).max(100).optional(),
   messageStatus: z.enum(["SERVER_ACK", "DELIVERY_ACK", "READ", "ERROR", "SENT", "DELIVERED", "FAILED", "PENDING"]).optional(),
@@ -59,7 +65,7 @@ export async function POST(request: Request) {
     console.warn("whatsapp webhook: invalid payload", parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join(".")}: ${issue.code}`).join("; "));
     return Response.json({ error: "Invalid payload" }, { status: 400 });
   }
-  const body = { ...parsed.data, messages: validRows(messageSchema, parsed.data.messages), chats: validRows(chatSchema, parsed.data.chats) };
+  const body = { ...parsed.data, messages: validRows(messageSchema, parsed.data.messages), chats: validRows(chatSchema, parsed.data.chats), contacts: validRows(contactSchema, parsed.data.contacts) };
   const connection = body.sessionKey ? await db.whatsAppConnection.findUnique({ where: { sessionKey: body.sessionKey } }) : null;
   if (body.event === "chat_messages" && body.messages?.length && connection) {
     await upsertChatMessages(connection.id, body.messages, { countUnread: body.source !== "history" });
@@ -69,7 +75,11 @@ export async function POST(request: Request) {
     await upsertChatMeta(connection.id, body.chats);
     return Response.json({ ok: true });
   }
-  if (body.event === "chat_messages" || body.event === "chats") return Response.json({ ok: true, ignored: true });
+  if (body.event === "contacts" && body.contacts.length && connection) {
+    const renamed = await applyContactNames(connection.id, body.contacts);
+    return Response.json({ ok: true, renamed });
+  }
+  if (body.event === "chat_messages" || body.event === "chats" || body.event === "contacts") return Response.json({ ok: true, ignored: true });
   if (body.messageId && body.messageStatus) {
     // Receipts from WhatsApp itself: DELIVERY_ACK means the message reached the recipient's phone.
     if (connection) await updateChatAck(connection.id, body.messageId, asAck(body.messageStatus, true));

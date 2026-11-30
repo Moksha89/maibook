@@ -203,6 +203,18 @@ export function listChats(sessionKey) {
   }).sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
 }
 
+/** Address-book names (saved contacts only, not push names), one row per jid/lid/phone key. */
+export function savedContacts(sessionKey) {
+  const store = storeFor(sessionKey);
+  const rows = [];
+  for (const [jid, contact] of store.contacts.entries()) {
+    const name = (contact?.name || "").trim();
+    if (!contact?.saved || !name || isGroupJid(jid)) continue;
+    rows.push({ jid, phoneJid: isLidJid(jid) ? phoneJidFor(store, jid) || null : null, name: name.slice(0, 200) });
+  }
+  return rows;
+}
+
 export function listMessages(sessionKey, jid, { limit = 200, before } = {}) {
   const store = storeFor(sessionKey);
   let rows = [...store.messages.values()].filter((row) => row.chatJid === jid).sort((a, b) => a.timestamp - b.timestamp);
@@ -240,6 +252,15 @@ export function attachChatHandlers(sock, sessionKey, notify) {
       for (let i = 0; i < all.length; i += 200) notify(sessionKey, { event: "chats", chats: all.slice(i, i + 200) });
     }, 1500);
   };
+  // Saved contact names go to the app on their own event: the app only renames chats it already has.
+  let contactsTimer;
+  const notifyContacts = () => {
+    clearTimeout(contactsTimer);
+    contactsTimer = setTimeout(() => {
+      const all = savedContacts(sessionKey);
+      for (let i = 0; i < all.length; i += 500) notify(sessionKey, { event: "contacts", contacts: all.slice(i, i + 500) });
+    }, 1500);
+  };
   const flush = [];
   let timer;
   const queue = (record) => {
@@ -255,10 +276,12 @@ export function attachChatHandlers(sock, sessionKey, notify) {
   sock.ev.on("contacts.upsert", (contacts) => {
     for (const contact of contacts || []) rememberContact(store, contact);
     notifyChats();
+    if ((contacts || []).some((contact) => contact?.name)) notifyContacts();
   });
   sock.ev.on("contacts.update", (contacts) => {
     for (const contact of contacts || []) rememberContact(store, contact);
     notifyChats();
+    if ((contacts || []).some((contact) => contact?.name)) notifyContacts();
   });
   sock.ev.on("chats.upsert", (chats) => {
     for (const chat of chats || []) rememberChat(store, chat);
@@ -294,6 +317,7 @@ export function attachChatHandlers(sock, sessionKey, notify) {
       notify(sessionKey, { event: "chat_messages", messages: batch.slice(i, i + 100), source: "history" });
     }
     if (chats?.length || contacts?.length || lidPnMappings?.length) notifyChats();
+    if ((contacts || []).some((contact) => contact?.name)) notifyContacts();
   });
   sock.ev.on("messages.update", (updates) => {
     for (const { key, update } of updates || []) {

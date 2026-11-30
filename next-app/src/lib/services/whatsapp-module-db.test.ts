@@ -248,6 +248,21 @@ describe("WhatsApp module against Postgres", () => {
     expect(older.more).toBe(false);
     const group = await chat.conversationMessages(connection.id, ["120363000000000000@g.us"]);
     expect(group.messages[0].sender).toBe("Asha");
-    expect(await chat.conversationJids(connection.id, ravi.key)).toHaveLength(2);
+    expect(await chat.conversationJids(connection.id, ravi.key)).toHaveLength(2);    // Saved phone contacts: rename existing chats only (phone or mapped LID), never groups, never to a number, never create rows.
+    const chatsBefore = await prisma.whatsAppChat.count({ where: { connectionId: connection.id } });
+    const res = await hook({ sessionKey: "e2e-chat-session", event: "contacts", contacts: [
+      { jid: "918888777766@s.whatsapp.net", name: "Uma Supplier" },
+      { jid: "971500000001@s.whatsapp.net", name: "Ravi Kumar" },
+      { jid: "120363000000000000@g.us", name: "Not a group name" },
+      { jid: "919999000000@s.whatsapp.net", name: "Nobody" },
+      { jid: "918888777766@s.whatsapp.net", name: "+91 88887 77766" },
+      { jid: 5 },
+    ] });
+    expect(await res.json()).toMatchObject({ ok: true, renamed: 3 });
+    expect(await prisma.whatsAppChat.count({ where: { connectionId: connection.id } })).toBe(chatsBefore);
+    const named = await chat.listConversations(connection.id);
+    expect(named.find((item) => item.key === "918888777766@s.whatsapp.net")?.name).toBe("Uma Supplier");
+    expect(named.find((item) => item.key === ravi.key)?.name).toBe("Ravi Kumar");
+    expect(named.find((item) => item.isGroup)?.name).toBe("Site team");
   });
 });

@@ -60,3 +60,14 @@ test("reads more message kinds instead of leaving them blank", () => {
   assert.equal(extractContent({ message: { ptvMessage: {} } }).type, "VIDEO");
   assert.equal(shouldSkipMessage({ message: { messageContextInfo: {} } }), true);
 });
+
+test("savedContacts lists only address-book names, with the phone for LID keys", async () => {
+  const { rememberContact, savedContacts } = await import("./chat-history.mjs");
+  const store = storeFor("saved-session");
+  rememberContact(store, { id: "971500000003@s.whatsapp.net", lid: "777@lid", name: "Meena Shop" });
+  rememberContact(store, { id: "971500000004@s.whatsapp.net", notify: "Push only" });
+  const rows = savedContacts("saved-session");
+  assert.deepEqual(rows.map((row) => row.jid).sort(), ["777@lid", "971500000003@s.whatsapp.net"]);
+  assert.equal(rows.find((row) => row.jid === "777@lid").phoneJid, "971500000003@s.whatsapp.net");
+  assert.ok(rows.every((row) => row.name === "Meena Shop"));
+});
