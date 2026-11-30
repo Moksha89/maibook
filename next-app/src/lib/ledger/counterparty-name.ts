@@ -5,8 +5,8 @@ export function isSettlementEntry(entryType?: string | null, sourceEntity?: stri
 
 /**
  * Name column on a company or agent ledger row.
- * Transfers show the other agent. Settlements always show only the company name,
- * never an agent or co-agent — even if sibling lines omit agentId.
+ * Transfers show the other agent. Settlements always show the literal word
+ * "Company", never the company name and never an agent or co-agent.
  */
 export function ledgerCounterpartyName(
   line: { id: string; agentId?: string | null },
@@ -15,8 +15,7 @@ export function ledgerCounterpartyName(
   companyName?: string,
   sourceEntity?: string | null,
 ) {
-  const company = companyName?.trim() || "Company";
-  if (isSettlementEntry(entryType, sourceEntity)) return company;
+  if (isSettlementEntry(entryType, sourceEntity)) return "Company";
   const names = [
     ...new Set(
       siblings

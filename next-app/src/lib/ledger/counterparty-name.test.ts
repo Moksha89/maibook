@@ -9,31 +9,32 @@ const company = { id: "line-c", agentId: null, agent: null };
 const otherAgent = { id: "line-t", agentId: "agent-t", agent: { name: "RAM" } };
 
 describe("ledgerCounterpartyName", () => {
-  it("shows only the company name on a multi-agent settlement, never a partner name", () => {
+  it("shows only the word Company on a multi-agent settlement, never a company or partner name", () => {
     const siblings = [upendra, prasanna, company];
-    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).toBe("AH AGENT");
-    expect(ledgerCounterpartyName(prasanna, siblings, "SETTLEMENT", "AH AGENT")).toBe("AH AGENT");
-    expect(ledgerCounterpartyName(company, siblings, "SETTLEMENT", "AH AGENT")).toBe("AH AGENT");
-    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).not.toMatch(/UPENDRA|PRASANNA/i);
-    expect(ledgerCounterpartyName(prasanna, siblings, "SETTLEMENT", "AH AGENT")).not.toMatch(/UPENDRA|PRASANNA/i);
+    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).toBe("Company");
+    expect(ledgerCounterpartyName(prasanna, siblings, "SETTLEMENT", "AH AGENT")).toBe("Company");
+    expect(ledgerCounterpartyName(company, siblings, "SETTLEMENT", "AH AGENT")).toBe("Company");
+    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).not.toMatch(/AH AGENT|UPENDRA|PRASANNA/i);
+    expect(ledgerCounterpartyName(prasanna, siblings, "SETTLEMENT", "AH AGENT")).not.toMatch(/AH AGENT|UPENDRA|PRASANNA/i);
   });
 
-  it("still shows only the company name if a co-agent sibling is missing agentId (the 20261130a failure mode)", () => {
+  it("still shows only Company if a co-agent sibling is missing agentId (the 20261130a failure mode)", () => {
     const siblings = [upendra, prasannaNoId, company];
-    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).toBe("AH AGENT");
+    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).toBe("Company");
     expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).not.toContain("PRASANNA");
+    expect(ledgerCounterpartyName(upendra, siblings, "SETTLEMENT", "AH AGENT")).not.toContain("AH AGENT");
   });
 
   it("treats sourceEntity Settlement as a settlement even if entryType is unexpected", () => {
     expect(isSettlementEntry("TRANSACTION", "Settlement")).toBe(true);
-    expect(ledgerCounterpartyName(upendra, [upendra, prasanna, company], "TRANSACTION", "AH AGENT", "Settlement")).toBe("AH AGENT");
+    expect(ledgerCounterpartyName(upendra, [upendra, prasanna, company], "TRANSACTION", "AH AGENT", "Settlement")).toBe("Company");
   });
 
-  it("shows only the company name on a single-agent settlement", () => {
-    expect(ledgerCounterpartyName(upendra, [upendra, company], "SETTLEMENT", "AH AGENT")).toBe("AH AGENT");
+  it("shows only the word Company on a single-agent settlement", () => {
+    expect(ledgerCounterpartyName(upendra, [upendra, company], "SETTLEMENT", "AH AGENT")).toBe("Company");
   });
 
-  it("falls back to Company when no company name is provided", () => {
+  it("shows Company when no company name is provided", () => {
     expect(ledgerCounterpartyName(upendra, [upendra, prasanna, company], "SETTLEMENT")).toBe("Company");
   });
 
