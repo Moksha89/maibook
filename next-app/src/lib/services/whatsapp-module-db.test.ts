@@ -161,7 +161,8 @@ describe("WhatsApp module against Postgres", () => {
   });
 
   it("429 and 5xx retry with backoff, then dead-letter after max attempts; permanent errors stop at once", async () => {
-    const t0 = new Date("2026-12-01T00:00:00Z");
+    // Always in the future: rows are enqueued with run_after = real now, so a fixed past date would leave them "not due".
+    const t0 = new Date(Date.now() + 24 * 3600_000);
     const tpl = { kind: "template" as const, name: "maibook_test", language: "en", bodyParams: [] };
     const retry = await enqueueMessage(prisma, { to: "+447700900123", content: tpl, maxAttempts: 2 });
     const limited = graphMock([() => new Response(JSON.stringify({ error: { code: 130429, message: "Rate limit hit" } }), { status: 429, headers: { "retry-after": "60" } })]);

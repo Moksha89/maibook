@@ -15,13 +15,13 @@ export type ControlView =
   | { state: "not_configured"; label: "Not configured"; tone: "neutral"; login: false; logout: false; qr: false }
   | { state: "disabled"; label: "Delivery off"; tone: "neutral"; login: false; logout: false; qr: false }
   | { state: "disconnected"; label: "Disconnected"; tone: "warning"; login: true; logout: false; qr: false }
-  | { state: "failed"; label: "Failed"; tone: "danger"; login: true; logout: false; qr: false }
+  | { state: "failed"; label: "Failed" | "WhatsApp outdated"; tone: "danger"; login: true; logout: false; qr: false }
   | { state: "initiating"; label: "Connecting"; tone: "warning"; login: true; logout: false; qr: false }
   | { state: "qr_ready"; label: "Scan QR"; tone: "warning"; login: true; logout: false; qr: true }
   | { state: "connected"; label: "Connected"; tone: "success"; login: false; logout: boolean; qr: false }
   | { state: "unreachable"; label: "Offline"; tone: "danger"; login: false; logout: false; qr: false };
 
-export function controlView(snapshot: Pick<ConnectionSnapshot, "provider" | "status" | "qr" | "deliveryEnabled" | "configured">): ControlView {
+export function controlView(snapshot: Pick<ConnectionSnapshot, "provider" | "status" | "qr" | "deliveryEnabled" | "configured"> & { lastError?: string | null }): ControlView {
   if (snapshot.provider === "cloud") {
     return snapshot.configured
       ? { state: "connected", label: "Connected", tone: "success", login: false, logout: false, qr: false }
@@ -34,7 +34,7 @@ export function controlView(snapshot: Pick<ConnectionSnapshot, "provider" | "sta
     case "QR_READY": return snapshot.qr
       ? { state: "qr_ready", label: "Scan QR", tone: "warning", login: true, logout: false, qr: true }
       : { state: "initiating", label: "Connecting", tone: "warning", login: true, logout: false, qr: false };
-    case "FAILED": return { state: "failed", label: "Failed", tone: "danger", login: true, logout: false, qr: false };
+    case "FAILED": return { state: "failed", label: /outdated/i.test(snapshot.lastError || "") ? "WhatsApp outdated" : "Failed", tone: "danger", login: true, logout: false, qr: false };
     case "UNREACHABLE": return { state: "unreachable", label: "Offline", tone: "danger", login: false, logout: false, qr: false };
     default: return { state: "disconnected", label: "Disconnected", tone: "warning", login: true, logout: false, qr: false };
   }

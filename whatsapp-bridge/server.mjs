@@ -5,7 +5,7 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import pino from "pino";
-import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import makeWASocket, { Browsers, DisconnectReason, fetchLatestWaWebVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import { attachChatHandlers, getRawMessage, listChats, listMessages, rememberLidMapping, savedContacts, snapshot, storeFor, syncHistory } from "./chat-history.mjs";
 
 const TOKEN = process.env.BRIDGE_TOKEN || "";
@@ -83,6 +83,31 @@ async function notify(sessionKey, payload, attempt = 1) {
 
 function digitsOf(jid) { return String(jid || "").split("@")[0].split(":")[0]; }
 
+/**
+ * WhatsApp Web version sent at login. WhatsApp rejects old builds with 405 ("client too old"), and the version file
+ * in the Baileys repo goes stale, so: WA_WEB_VERSION from the bridge settings file wins, then the live build from
+ * web.whatsapp.com (cached 6 h), then this pinned build (checked current on 1 Dec 2026).
+ */
+const PINNED_WA_VERSION = [2, 3000, 1056658690];
+const CLIENT_OUTDATED = 405;
+let versionCache = null;
+function parseVersion(text) {
+  const parts = String(text || "").trim().split(".").map(Number);
+  return parts.length === 3 && parts.every((n) => Number.isInteger(n) && n >= 0) ? parts : null;
+}
+async function waWebVersion({ force = false } = {}) {
+  const pinnedBySettings = parseVersion(process.env.WA_WEB_VERSION);
+  if (pinnedBySettings) return { version: pinnedBySettings, source: "settings" };
+  if (!force && versionCache && Date.now() - versionCache.at < 6 * 3600_000) return versionCache.value;
+  let value = { version: PINNED_WA_VERSION, source: "pinned" };
+  try {
+    const live = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(8000) });
+    if (live?.isLatest && Array.isArray(live.version) && live.version[2] >= PINNED_WA_VERSION[2]) value = { version: live.version, source: "web.whatsapp.com" };
+  } catch { /* keep the pinned build */ }
+  versionCache = { at: Date.now(), value };
+  return value;
+}
+
 async function startSession(sessionKey) {
   let state = sessions.get(sessionKey);
   if (state?.sock && state.status !== "DISCONNECTED") return state;
@@ -94,9 +119,9 @@ async function startSession(sessionKey) {
 
 async function connect(sessionKey, state) {
   const { state: auth, saveCreds } = await useMultiFileAuthState(dirFor(sessionKey));
-  let version;
-  try { version = (await fetchLatestBaileysVersion()).version; } catch { /* use bundled default */ }
-  log("whatsapp web version", Array.isArray(version) ? version.join(".") : "bundled default");
+  const { version, source } = await waWebVersion({ force: state.lastCode === CLIENT_OUTDATED });
+  state.version = version.join(".");
+  log("whatsapp web version", state.version, source);
   const sock = makeWASocket({
     auth,
     version,
@@ -147,18 +172,31 @@ async function connect(sessionKey, state) {
     if (reachoutTimeLock) log("reachout timelock", JSON.stringify(reachoutTimeLock));
     if (qr) { state.status = "QR_READY"; state.qr = qr; await notify(sessionKey, { status: "QR_READY", qrCode: qr }); }
     if (connection === "open") {
-      state.status = "CONNECTED"; state.qr = undefined; state.retries = 0; state.phone = digitsOf(sock.user?.id);
+      state.status = "CONNECTED"; state.qr = undefined; state.retries = 0; state.outdated = 0; state.phone = digitsOf(sock.user?.id);
       log("connected", sessionKey, state.phone);
       await notify(sessionKey, { status: "CONNECTED", phoneNumber: state.phone ? `+${state.phone}` : undefined });
     }
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       state.sock = null;
+      state.lastCode = code;
       if (state.stopping) return;
       if (code === DisconnectReason.loggedOut) {
         state.status = "DISCONNECTED"; rmSync(dirFor(sessionKey), { recursive: true, force: true });
         sessions.delete(sessionKey);
         await notify(sessionKey, { status: "DISCONNECTED", error: "The phone logged this device out." });
+        return;
+      }
+      // 405 = WhatsApp says this client build is too old. Retry a few times with a freshly fetched version,
+      // then stop with a reason the app shows, instead of silently using up the normal retries.
+      if (code === CLIENT_OUTDATED) {
+        state.outdated = (state.outdated || 0) + 1;
+        const reason = `WhatsApp client outdated (405): WhatsApp rejected Web version ${state.version}. Set WA_WEB_VERSION in the bridge settings to the current build.`;
+        log("client outdated", state.version, `attempt ${state.outdated}`);
+        if (state.outdated >= 3) { state.status = "FAILED"; await notify(sessionKey, { status: "FAILED", error: reason }); return; }
+        state.status = "INITIALIZING";
+        await notify(sessionKey, { status: "INITIALIZING", error: reason });
+        state.timer = setTimeout(() => connect(sessionKey, state).catch((error) => log("reconnect failed", String(error?.message || error))), 3000 * state.outdated);
         return;
       }
       // 515 "restart required" follows a successful QR scan; everything else is retried with back-off.
@@ -262,7 +300,7 @@ const server = http.createServer(async (request, response) => {
   const send = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
   try {
     const url = new URL(request.url || "/", "http://localhost");
-    if (request.method === "GET" && url.pathname === "/health") return send(200, { ok: true, sessions: [...sessions].map(([key, value]) => ({ key: key.slice(0, 8), status: value.status })) });
+    if (request.method === "GET" && url.pathname === "/health") return send(200, { ok: true, sessions: [...sessions].map(([key, value]) => ({ key: key.slice(0, 8), status: value.status, version: value.version || null })) });
     if (!authorised(request)) return send(401, { error: "Unauthorized" });
     const status = /^\/v1\/messages\/([A-Za-z0-9]{6,64})$/.exec(url.pathname);
     if (request.method === "GET" && status) return send(200, acks.get(status[1]) || { status: "UNKNOWN" });

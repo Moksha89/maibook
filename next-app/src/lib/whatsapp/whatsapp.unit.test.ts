@@ -207,6 +207,7 @@ describe("connection control state machine", () => {
   it("linked device: Login when disconnected, QR when ready, Connected + Logout when connected", () => {
     expect(linked("DISCONNECTED")).toMatchObject({ state: "disconnected", login: true, logout: false });
     expect(linked("FAILED")).toMatchObject({ state: "failed", login: true });
+    expect(linked("FAILED", { lastError: "WhatsApp client outdated (405): WhatsApp rejected Web version 2.3000.1" })).toMatchObject({ state: "failed", label: "WhatsApp outdated" });
     expect(linked("INITIALIZING")).toMatchObject({ state: "initiating", login: true, qr: false });
     expect(linked("QR_READY")).toMatchObject({ state: "initiating", qr: false }); // spinner until a QR string exists
     expect(linked("QR_READY", { qr: "2@abc" })).toMatchObject({ state: "qr_ready", qr: true });
