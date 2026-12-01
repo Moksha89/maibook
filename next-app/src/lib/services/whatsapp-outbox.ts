@@ -112,3 +112,55 @@ export async function drainOutbox(db: PrismaClient, options: DrainOptions) {
   }
   return counts;
 }
+
+/**
+ * Send one message now through a provider and record it like an outbox send (wa_messages + wa_outbox), for
+ * user-initiated sends that want an immediate result in the UI. The outbox row is claimed (PROCESSING) before
+ * the send, so the worker never picks it up, and is closed DONE or DEAD. Media bytes are never stored.
+ */
+export async function sendMessageNow(db: PrismaClient, provider: WhatsAppProvider, input: { to: string; content: OutboundContent; idempotencyKey?: string; createdById?: string; defaultCountryCode?: string }) {
+  const e164 = toE164(input.to, input.defaultCountryCode);
+  if (input.idempotencyKey) {
+    const existing = await db.waMessage.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+    if (existing) return { message: existing, duplicate: true, error: existing.status === "FAILED" ? existing.errorMessage ?? "Failed." : null };
+  }
+  const waId = e164.slice(1);
+  const stored: StoredPayload = stripBytes({ content: input.content });
+  const providerEnum = provider.id === "cloud" ? "CLOUD" : "BAILEYS";
+  const message = await db.$transaction(async (tx) => {
+    const contact = await tx.waContact.upsert({ where: { waId }, update: {}, create: { waId, e164 } });
+    return tx.waMessage.create({ data: {
+      contactId: contact.id, provider: providerEnum, direction: "OUTBOUND", kind: KIND[input.content.kind], status: "SENDING",
+      body: input.content.kind === "text" ? input.content.body : input.content.kind === "template" ? input.content.bodyParams?.join(" | ") || input.content.name : input.content.caption ?? null,
+      templateName: input.content.kind === "template" ? input.content.name : null,
+      payload: json(stored), idempotencyKey: input.idempotencyKey ?? null, createdById: input.createdById ?? null,
+      outbox: { create: { status: "PROCESSING", attempts: 1, maxAttempts: 1, lockedAt: new Date(), lockedBy: "inline" } },
+    }, include: { outbox: true } });
+  });
+  let result: Awaited<ReturnType<WhatsAppProvider["send"]>>;
+  try { result = await provider.send(e164, input.content); }
+  catch (thrown) {
+    const error = thrown instanceof WhatsAppError ? thrown : classifyThrown(thrown);
+    const text = error.message.slice(0, 1000);
+    const [, updated] = await db.$transaction([
+      db.waOutbox.update({ where: { messageId: message.id }, data: { status: "DEAD", lockedAt: null, lockedBy: null, lastError: `${error.kind}: ${text}` } }),
+      db.waMessage.update({ where: { id: message.id }, data: { status: "FAILED", failedAt: new Date(), errorCode: error.details.code ?? null, errorKind: error.kind, errorMessage: text } }),
+    ]);
+    return { message: updated, duplicate: false, error: text };
+  }
+  // The message is out: a bookkeeping failure here must not be reported as a failed send.
+  try {
+    const updated = await db.$transaction(async (tx) => {
+      const row = await tx.waMessage.update({ where: { id: message.id }, data: { status: "SENT", wamid: result.providerMessageId, sentAt: new Date() } });
+      await tx.waOutbox.update({ where: { messageId: message.id }, data: { status: "DONE", lockedAt: null, lockedBy: null } });
+      await applyStoredStatuses(tx, message.id, result.providerMessageId);
+      return row;
+    });
+    return { message: updated, duplicate: false, error: null };
+  } catch (thrown) {
+    console.error("WhatsApp send recorded late:", thrown instanceof Error ? thrown.message.split("\n").pop() : thrown);
+    await db.waOutbox.update({ where: { messageId: message.id }, data: { status: "DONE", lockedAt: null, lockedBy: null } }).catch(() => undefined);
+    const updated = await db.waMessage.update({ where: { id: message.id }, data: { status: "SENT", sentAt: new Date() } }).catch(() => message);
+    return { message: updated, duplicate: false, error: null };
+  }
+}
