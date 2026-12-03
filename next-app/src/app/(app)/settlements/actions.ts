@@ -7,18 +7,18 @@ import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { postSettlement, reverseSettlement } from "@/lib/services/settlements";
+import { postSettlement, postSettlements, reverseSettlement, SettlementRowError } from "@/lib/services/settlements";
 import { settlementRemark } from "@/lib/services/settlement-remarks";
-import { settlementSchema } from "@/lib/validation/settlement";
+import { parseSettlementRows, settlementSchema } from "@/lib/validation/settlement";
 
 export async function createSettlementAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("settlements.create");
   const parsed = settlementSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
-  await requireCompanyAccess(parsed.data.companyId, "FULL");
+  await requireCompanyCapability(parsed.data.companyId, "settlements_create");
   const session = await requireSession();
   try {
     const posted = await postSettlement({ ...parsed.data, actorId: session.userId, requestId: randomUUID() });
@@ -36,6 +36,39 @@ export async function createSettlementAction(_: ActionState, formData: FormData)
   }
 }
 
+export async function createBulkSettlementAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePermission("settlements.create");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(String(formData.get("rows") ?? "[]"));
+  } catch {
+    return { status: "error", message: "The settlements could not be posted." };
+  }
+  const parsed = parseSettlementRows(raw);
+  if (!parsed.ok) return { status: "error", message: parsed.message, fieldErrors: parsed.fieldErrors };
+  const session = await requireSession();
+  const companyIds = [...new Set(parsed.data.map((row) => row.companyId))];
+  for (const companyId of companyIds) await requireCompanyCapability(companyId, "settlements_create");
+  try {
+    const posted = await postSettlements(parsed.data.map((row) => ({ ...row, actorId: session.userId, requestId: randomUUID() })));
+    const total = parsed.data.reduce((sum, row) => sum + Number(row.amount), 0);
+    const totalLabel = total.toLocaleString("en-IN", { maximumFractionDigits: 2, signDisplay: "negative" });
+    revalidatePath("/settlements");
+    revalidatePath("/identifiers");
+    revalidatePath("/agents");
+    revalidatePath("/ledger");
+    return { status: "success", message: `Posted ${posted.length} settlement${posted.length === 1 ? "" : "s"} totalling ${totalLabel}.` };
+  } catch (error) {
+    if (error instanceof SettlementRowError) {
+      return { status: "error", message: error.message, fieldErrors: { [error.identifierId]: [error.message] } };
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { status: "error", message: "One of these settlements was already posted. Nothing was saved." };
+    }
+    return { status: "error", message: error instanceof Error ? error.message : "The settlements could not be posted." };
+  }
+}
+
 export async function reverseSettlementAction(formData: FormData) {
   await requirePermission("settlements.reverse");
   const settlementId = String(formData.get("settlementId") || "");
@@ -43,7 +76,7 @@ export async function reverseSettlementAction(formData: FormData) {
   if (!z.string().uuid().safeParse(settlementId).success) notFound();
   const settlement = await db.settlement.findUnique({ where: { id: settlementId }, select: { companyId: true } });
   if (!settlement) notFound();
-  await requireCompanyAccess(settlement.companyId, "FULL");
+  await requireCompanyCapability(settlement.companyId, "settlements_delete");
   const session = await requireSession();
   await reverseSettlement(settlementId, session.userId, randomUUID(), reason);
   revalidatePath("/settlements"); revalidatePath("/identifiers"); revalidatePath("/agents"); revalidatePath("/ledger");
@@ -59,7 +92,7 @@ export async function updateSettlementRemarkAction(formData: FormData): Promise<
   const custom = parsed.data.toUpperCase() || null;
   const settlement = await db.settlement.findUnique({ where: { id: settlementId }, select: { id: true, companyId: true, remarks: true, identifier: { select: { value: true } } } });
   if (!settlement) return { status: "error", message: "This settlement no longer exists." };
-  await requireCompanyAccess(settlement.companyId, "FULL");
+  await requireCompanyCapability(settlement.companyId, "settlements_edit");
   const session = await requireSession();
   const remark = settlementRemark(custom, settlement.identifier.value);
   await db.$transaction([

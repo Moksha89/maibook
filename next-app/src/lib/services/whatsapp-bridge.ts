@@ -99,3 +99,18 @@ export async function lookupWhatsAppLids(sessionKey: string, lids: string[]) {
   if (!response.ok) throw new Error(json.error || `WhatsApp bridge returned ${response.status}.`);
   return { mappings: json.mappings || {} };
 }
+
+/** Download one chat message's media from the already-connected session. Never sends a message. */
+export async function downloadWhatsAppMedia(sessionKey: string, providerMessageId: string) {
+  const { url, token } = config();
+  const response = await fetch(`${url}/v1/sessions/${encodeURIComponent(sessionKey)}/messages/${encodeURIComponent(providerMessageId)}/media`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30_000),
+    cache: "no-store",
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error((await response.json().catch(() => ({})) as { error?: string }).error || `WhatsApp bridge returned ${response.status}.`);
+  const disposition = response.headers.get("content-disposition") || "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || null;
+  return { bytes: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get("content-type") || "application/octet-stream", filename };
+}

@@ -7,7 +7,8 @@ import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
 import { FormModal } from "@/components/ui/form-modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
-import { hasPermission, requireGroupAccess, requirePermission } from "@/lib/auth/permissions";
+import { accessibleCompanyIds, companyIdsWithCapability, createRightIsScoped, fullAccessCompanyIds, hasPermission, requireGroupVisible, requireAnyPermission, siteAccessWhere } from "@/lib/auth/permissions";
+import { canAccessSites, canWriteGroup, visibleSiteWhere } from "@/lib/auth/site-group-access";
 import { db } from "@/lib/db";
 import { payableShare } from "@/lib/domain/finance";
 import { balanceTone, dayStamp, whole } from "@/lib/format";
@@ -26,16 +27,22 @@ export default async function UplineGroupPage({ params, searchParams }: { params
   const query = await searchParams;
   const tab = query.tab === "entries" ? "entries" : "sites";
   const showDeleted = query.deleted === "1";
-  await requirePermission("uplines.read");
+  await requireAnyPermission("uplines.read", "upline_groups.read");
   const { groupId } = await params;
   if (!isUuid(groupId)) notFound();
-  const group = await db.uplineGroup.findUnique({ where: { id: groupId }, include: { members: { include: { upline: { select: { name: true } } } }, sites: { orderBy: { name: "asc" } } } });
+  // Members, sites and settlements are limited to the user's own companies (SuperAdmin sees everything).
+  const companyIds = await accessibleCompanyIds();
+  const settlementCompanyIds = await companyIdsWithCapability("settlements_view");
+  const group = await db.uplineGroup.findUnique({ where: { id: groupId }, include: { members: { where: companyIds === null ? {} : { upline: { companyId: { in: companyIds } } }, include: { upline: { select: { name: true } } } }, sites: { where: siteAccessWhere(companyIds), orderBy: { name: "asc" } } } });
   if (!group) notFound();
-  await requireGroupAccess(group.companyId);
-  const [canCreate, canEdit, unassigned, settlements, payments] = await Promise.all([
-    hasPermission("uplines.create"), hasPermission("uplines.update"),
-    db.site.findMany({ where: { uplineGroupId: null }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
-    db.settlement.findMany({ where: { status: "POSTED", identifier: { site: { uplineGroupId: groupId } } }, include: { identifier: { select: { value: true, site: { select: { name: true } } } }, company: { select: { name: true } }, agent: { select: { name: true } } }, orderBy: [{ settlementDate: "desc" }, { createdAt: "desc" }] }),
+  await requireGroupVisible(group.id);
+  // "Add site": the Can-create-sites right; a toggle-only creator may only add into a group tied to a company they have FULL access on.
+  const [canCreateSites, createScoped, fullIds, canSeeSites, canEditGroup] = await Promise.all([hasPermission("sites.create"), createRightIsScoped("sites.create"), fullAccessCompanyIds(), canAccessSites(), canWriteGroup(group.id)]);
+  const canCreate = canCreateSites && canSeeSites && canEditGroup && (!createScoped || Boolean(group.companyId && fullIds?.includes(group.companyId)));
+  const [canEdit, unassigned, settlements, payments] = await Promise.all([
+    (await hasPermission("upline_groups.update")) || (await hasPermission("uplines.update")),
+    db.site.findMany({ where: { uplineGroupId: null, ...(await visibleSiteWhere()) }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    db.settlement.findMany({ where: { status: "POSTED", identifier: { site: { uplineGroupId: groupId } }, ...(settlementCompanyIds === null ? {} : { companyId: { in: settlementCompanyIds } }) }, include: { identifier: { select: { value: true, site: { select: { name: true } } } }, company: { select: { name: true } }, agent: { select: { name: true } } }, orderBy: [{ settlementDate: "desc" }, { createdAt: "desc" }] }),
     db.uplineGroupEntry.findMany({ where: { groupId }, orderBy: [{ createdAt: "desc" }] }),
   ]);
   const activePayments = payments.filter((entry) => !entry.deletedAt);

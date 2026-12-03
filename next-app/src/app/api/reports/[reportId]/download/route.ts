@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { csvCell } from "@/lib/csv";
 import { db } from "@/lib/db";
 import { getBranding } from "@/lib/services/branding";
@@ -16,7 +16,7 @@ async function build(request: Request, { params }: { params: Promise<{ reportId:
   if (!z.string().uuid().safeParse(reportId).success) return new Response("Report not found", { status: 404 });
   const report = await db.generatedReport.findUnique({ where: { id: reportId }, include: { template: true } });
   if (!report?.companyId || (report.expiresAt && report.expiresAt <= new Date())) return new Response("Report not found", { status: 404 });
-  await requireCompanyAccess(report.companyId, "READ");
+  await requireCompanyCapability(report.companyId, "reports_view");
   const format = asPng ? "PNG" : report.format;
   const parameters = { ...report.parameters as unknown as ReportParameters, companyId: report.companyId };
   const table = await loadReportTable(report.type, parameters);

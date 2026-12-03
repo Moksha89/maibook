@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { ActionState } from "@/lib/actions/types";
 import { createSettlementAction } from "../../settlements/actions";
+import { decimalAmountProps } from "@/lib/input/decimal-amount";
 
 const today = () => new Date().toLocaleDateString("en-CA");
 const field = "h-8 rounded-full border border-[#d5dbe6] bg-white px-3 text-xs outline-none focus:border-[#3b5fd4]";
@@ -47,7 +48,7 @@ export function IdentifierSettlementBar({ companyId, identifierId, uplines }: { 
     <form autoComplete="off" onSubmit={submit} aria-label="Add settlement" className="sticky bottom-2 z-20 mt-3 rounded-lg border bg-white/95 p-2 shadow-[0_-6px_18px_rgba(13,26,44,0.10)] backdrop-blur sm:px-3">
       <div className="flex flex-wrap items-center gap-1.5 lg:flex-nowrap [&_[role=alert]]:hidden [&_.rounded-full]:!h-8 [&_.rounded-full]:!text-xs [&_.w-8]:!w-6 [&_.w-8_svg]:!size-3.5">
         <input type="date" autoComplete="off" aria-label="Date" title="Date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} className={`${field} w-36 shrink-0`} required />
-        <Input type="number" step="0.01" inputMode="decimal" icon={Coins} aria-label="Settlement amount" title="Settlement amount" value={amount} onChange={(event) => setAmount(event.target.value)} className="w-32 shrink-0" required />
+        <Input icon={Coins} aria-label="Settlement amount" title="Settlement amount" className="w-32 shrink-0" required {...decimalAmountProps(amount, setAmount)} />
         <select aria-label="Upline" title="Upline" autoComplete="off" value={uplineId} onChange={(event) => setUplineId(event.target.value)} className={`${field} w-44 shrink-0`}><option value="">No upline</option>{uplines.map((upline) => <option key={upline.id} value={upline.id}>{upline.name} · {Number(upline.percentageRate)}%</option>)}</select>
         <Input icon={MessageSquare} aria-label="Remarks" title="Remarks" value={remarks} onChange={(event) => setRemarks(event.target.value.toUpperCase())} maxLength={500} className="min-w-0 flex-1 basis-32" />
         <div className="flex shrink-0 gap-1 [&_button]:!size-6 [&_button_svg]:!size-3">

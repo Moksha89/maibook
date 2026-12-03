@@ -7,6 +7,8 @@ import { ActionButton } from "@/components/ui/action-button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { hasPermission, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
+import { partnerAccessMode, partnerCapabilities, visiblePartnerWhere } from "@/lib/auth/partner-access";
+import { grantsOfRow } from "@/lib/auth/partner-grants";
 import { db } from "@/lib/db";
 import { pageRows } from "@/lib/paging";
 import { directoryView } from "@/lib/view-preference";
@@ -29,9 +31,13 @@ export default async function OwnersPage({ searchParams }: { searchParams: Promi
   const [canCreate, canEdit, canDelete, companies, owners] = await Promise.all([
     hasPermission("owners.create"), hasPermission("owners.update"), hasPermission("owners.delete"),
     db.company.findMany({ where: { deletedAt: null, ...access }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
-    db.owner.findMany({ where: superAdmin ? {} : { OR: [{ createdById: session.userId }, { companyLinks: { some: { company: access } } }, { normalizedName: { in: (await db.shareholder.findMany({ where: { deletedAt: null, company: { deletedAt: null, ...access } }, distinct: ["normalizedName"], select: { normalizedName: true } })).map((row) => row.normalizedName) } }] }, include: { phoneNumbers: true, companyLinks: { select: { companyId: true } } }, orderBy: { name: "asc" } }),
+    db.owner.findMany({ where: await visiblePartnerWhere(), include: { phoneNumbers: true, companyLinks: { select: { companyId: true } } }, orderBy: { name: "asc" } }),
   ]);
   const ownerIds = owners.map((owner) => owner.id);
+  // Admin: the row pencil / entry add follow the union of company-derived rights and the direct per-partner grant (the server re-checks every action anyway).
+  const mode = await partnerAccessMode();
+  const capsOf = new Map(mode === "union" ? await Promise.all(owners.map(async (owner) => [owner.id, await partnerCapabilities(owner.id)] as const)) : []);
+  const rowCan = (ownerId: string, key: "profile_edit" | "entries_create") => mode !== "union" || Boolean(capsOf.get(ownerId)?.[key]);
   const accessibleIds = new Set(companies.map((company) => company.id));
   const histories = ownerIds.length ? await db.ownerShareHistory.findMany({ where: { ownerId: { in: ownerIds }, companyId: { in: [...accessibleIds] } }, orderBy: { effectiveFrom: "asc" } }) : [];
   const companyIds = [...new Set([...owners.flatMap((owner) => owner.companyLinks.map((link) => link.companyId)), ...histories.map((row) => row.companyId)].filter((id) => accessibleIds.has(id)))];
@@ -55,10 +61,10 @@ export default async function OwnersPage({ searchParams }: { searchParams: Promi
   const filteredOwners = owners.filter((owner) => (!ownerTerm || [owner.name, owner.email ?? "", ...((owner as { phoneNumbers?: { phone?: string; number?: string }[] }).phoneNumbers ?? []).map((phone) => phone.phone ?? phone.number ?? "")].join(" ").toLowerCase().includes(ownerTerm)) && (!ownerStatus || owner.status === ownerStatus));
   const filterValues = Object.fromEntries(Object.entries({ q: (query.q ?? "").trim(), status: ownerStatus }).filter(([, value]) => value)) as Record<string, string>;
   const paged = pageRows(filteredOwners, query.page);
-  const partnerOptions = owners.map((owner) => ({ id: owner.id, name: owner.name }));
-  const rowActions = (owner: (typeof owners)[number]) => canEdit || canDelete ? <div className="flex justify-end gap-1">{canEdit ? <EditOwnerForm owner={{ id: owner.id, name: owner.name, email: owner.email ?? "", phone: owner.phoneNumbers[0]?.phone ?? "" }} /> : null}{canDelete ? <ActionButton action={deleteOwnerAction} fields={{ ownerId: owner.id }} label="Delete" danger confirmMessage={`Remove ${owner.name}?`} /> : null}</div> : null;
+  const partnerOptions = owners.filter((owner) => rowCan(owner.id, "entries_create")).map((owner) => ({ id: owner.id, name: owner.name }));
+  const rowActions = (owner: (typeof owners)[number]) => canEdit || canDelete ? <div className="flex justify-end gap-1">{canEdit && rowCan(owner.id, "profile_edit") ? <EditOwnerForm owner={{ id: owner.id, name: owner.name, email: owner.email ?? "", phone: owner.phoneNumbers[0]?.phone ?? "" }} /> : null}{canDelete && rowCan(owner.id, "profile_edit") ? <ActionButton action={deleteOwnerAction} fields={{ ownerId: owner.id }} label="Delete" danger confirmMessage={`Remove ${owner.name}?`} /> : null}</div> : null;
   return <>
-    <PageHeader title="Owners and business partners" actions={<><SmartFilter keep={{ view }} values={filterValues} fields={[{ name: "q", label: "Search", type: "search", placeholder: "Name, phone or email" }, { name: "status", label: "Status", type: "select", options: [{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }] }]} /><ViewToggle section="owners" view={view} />{canEdit && owners.length > 1 ? <TransferForm partners={partnerOptions} /> : null}{canCreate ? <OwnerForm companies={companies} /> : null}</>} />
+    <PageHeader title="Owners and business partners" actions={<><SmartFilter keep={{ view }} values={filterValues} fields={[{ name: "q", label: "Search", type: "search", placeholder: "Name, phone or email" }, { name: "status", label: "Status", type: "select", options: [{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }] }]} /><ViewToggle section="owners" view={view} />{canEdit && partnerOptions.length > 1 ? <TransferForm partners={partnerOptions} /> : null}{canCreate ? <OwnerForm companies={companies} /> : null}</>} />
     {!owners.length ? <p className="rounded-lg border bg-white px-3 py-8 text-center text-xs text-[#647386]">No owners or business partners yet.</p> : view === "grid" ? (
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{paged.rows.map((owner) => { const balance = balances.get(owner.id) ?? 0; return <div key={owner.id} className="flex flex-col rounded-lg border bg-white p-3 text-xs"><Link prefetch={false} href={`/owners/${owner.id}`} className="truncate text-sm font-bold text-[#0d1a2c] hover:text-[#2196f3]">{owner.name}</Link><p className={`mt-1.5 font-mono text-sm font-semibold ${balanceTone(balance)}`}>{money(balance)}</p><div className="mt-2 flex justify-end border-t pt-2">{rowActions(owner)}</div></div>; })}</div>
     ) : (

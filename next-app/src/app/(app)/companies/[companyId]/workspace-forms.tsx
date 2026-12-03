@@ -25,9 +25,10 @@ export function UplineForm(props: Parameters<typeof UplineFormBody>[0]) {
   return <FormModal trigger="Add upline" title="Add upline"><UplineFormBody {...props} /></FormModal>;
 }
 
-export function UplineGroupFormBody({ group }: { group?: { id: string; name: string } }) {
+/** `companies` (create only): the companies a toggle-only user may tie the new group to (Full access); the field is then required. */
+export function UplineGroupFormBody({ group, companies }: { group?: { id: string; name: string }; companies?: { id: string; name: string }[] }) {
   const [state, action, pending] = useModalAction(group ? updateUplineGroupAction : createUplineGroupAction, {} as ActionState);
-  return <form autoComplete="off" action={action} className="text-xs">{group ? <input type="hidden" name="groupId" value={group.id} /> : null}<label className={modalLabel}>Group name<Input uppercase name="name" defaultValue={group?.name} required autoFocus className={modalField} /></label><Feedback state={state} /><FormFooter className="!mt-2"><Button type="submit" size="sm" disabled={pending}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : null}{group ? "Save changes" : "Create"}</Button></FormFooter></form>;
+  return <form autoComplete="off" action={action} className="text-xs">{group ? <input type="hidden" name="groupId" value={group.id} /> : null}<label className={modalLabel}>Group name<Input uppercase name="name" defaultValue={group?.name} required autoFocus className={modalField} /></label>{!group && companies ? <label className={modalLabel}>Company<Select name="companyId" required defaultValue="" className={modalField}><option value="">Select company</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</Select></label> : null}<Feedback state={state} /><FormFooter className="!mt-2"><Button type="submit" size="sm" disabled={pending}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : null}{group ? "Save changes" : "Create"}</Button></FormFooter></form>;
 }
 
 export function UplineGroupForm() {

@@ -45,8 +45,9 @@ function EditOwnerBody({ owner }: { owner: { id: string; name: string; email: st
   </div><Message state={state} /><FormFooter className="!mt-2"><Button type="submit" size="sm" disabled={pending}>{pending ? "Saving" : "Save changes"}</Button></FormFooter></form>;
 }
 
-export function EditOwnerForm(props: Parameters<typeof EditOwnerBody>[0]) {
-  return <FormModal compact size="md" trigger="Edit" title={`Edit ${props.owner.name}`}><EditOwnerBody {...props} /></FormModal>;
+/** Pencil that opens the partner edit pop-up (grid / list rows, and beside the name on the partner page). Strings only: no icon functions cross the server → client boundary. */
+export function EditOwnerForm({ label = "Edit", triggerClassName, ...props }: Parameters<typeof EditOwnerBody>[0] & { label?: string; triggerClassName?: string }) {
+  return <FormModal compact size="md" trigger={label} title={`Edit ${props.owner.name}`} triggerClassName={triggerClassName}><EditOwnerBody {...props} /></FormModal>;
 }
 
 function AssignCompanyBody({ ownerId, companies }: { ownerId: string; companies: Company[] }) {

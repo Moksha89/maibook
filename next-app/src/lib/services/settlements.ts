@@ -25,12 +25,19 @@ function pd(value: { toString(): string }) {
   return new Prisma.Decimal(value.toString());
 }
 
-export async function postSettlement(input: PostSettlementInput) {
+export class SettlementRowError extends Error {
+  identifierId: string;
+  constructor(identifierId: string, message: string) {
+    super(message);
+    this.name = "SettlementRowError";
+    this.identifierId = identifierId;
+  }
+}
+
+export async function postSettlementInTx(tx: Prisma.TransactionClient, input: PostSettlementInput) {
   const amount = decimal(input.amount).toDecimalPlaces(8);
   if (amount.isZero()) throw new Error("Settlement amount cannot be zero.");
 
-  return financialTransaction(
-    async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.companyId}))`;
       const existing = await tx.settlement.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
       if (existing) {
@@ -163,8 +170,30 @@ export async function postSettlement(input: PostSettlementInput) {
       for (const row of splits) await recalculateAgentBalances(tx, input.companyId, row.agentId);
       await recalculateNonAgentBalances(tx, input.companyId);
       return settlement;
-    },
-  );
+}
+
+export async function postSettlement(input: PostSettlementInput) {
+  return financialTransaction((tx) => postSettlementInTx(tx, input));
+}
+
+export async function postSettlements(inputs: PostSettlementInput[]) {
+  if (!inputs.length) throw new Error("Enter at least one amount.");
+  return financialTransaction(async (tx) => {
+    const companyIds = [...new Set(inputs.map((row) => row.companyId))].sort();
+    for (const companyId of companyIds) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${companyId}))`;
+    }
+    const posted = [];
+    for (const input of inputs) {
+      try {
+        posted.push(await postSettlementInTx(tx, input));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The settlement could not be posted.";
+        throw new SettlementRowError(input.identifierId, message);
+      }
+    }
+    return posted;
+  });
 }
 
 export async function reverseSettlement(settlementId: string, actorId: string, requestId: string, reason: string) {

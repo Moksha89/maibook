@@ -7,11 +7,7 @@ export const loginSchema = z.object({
 
 export const passwordSchema = z
   .string()
-  .min(12, "Use at least 12 characters.")
-  .max(128, "Use no more than 128 characters.")
-  .regex(/[a-z]/, "Include a lowercase letter.")
-  .regex(/[A-Z]/, "Include an uppercase letter.")
-  .regex(/\d/, "Include a number.")
-  .regex(/[^A-Za-z0-9]/, "Include a symbol.");
+  .min(8, "Use at least 8 characters.")
+  .max(128, "Use no more than 128 characters.");
 
 export type LoginInput = z.infer<typeof loginSchema>;

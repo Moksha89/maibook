@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { forbidden } from "next/navigation";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { hasCompanyCapability, requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/domain/normalization";
@@ -20,19 +20,21 @@ function refresh(companyId?: string) {
   if (companyId) revalidatePath(`/companies/${companyId}`);
 }
 
-/** Non-superadmins may change an agent only when they have FULL access to one of its companies. */
+/** Non-superadmins may change an agent only when they hold the Agents: Edit right on one of its companies. */
 async function requireAgentAccess(agentId: string) {
   const session = await requireSession();
   if (session.user.roles.some(({ role }) => role.key === "superadmin")) return;
-  const allowed = await db.companyAgent.findFirst({ where: { agentId, removedAt: null, company: { userAccess: { some: { userId: session.userId, level: "FULL" } } } }, select: { agentId: true } });
-  if (!allowed) forbidden();
+  // The per-company "Agents: Edit" right (Full access carries it) on any company the agent works in.
+  const links = await db.companyAgent.findMany({ where: { agentId, removedAt: null, company: { userAccess: { some: { userId: session.userId } } } }, select: { companyId: true } });
+  for (const link of links) if (await hasCompanyCapability(link.companyId, "agents_edit")) return;
+  forbidden();
 }
 
 export async function createAgentAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("agents.create");
   const parsed = createAgentSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", fieldErrors: parsed.error.flatten().fieldErrors };
-  await requireCompanyAccess(parsed.data.companyId, "FULL");
+  await requireCompanyCapability(parsed.data.companyId, "agents_create");
   const session = await requireSession();
   const normalizedName = normalizeName(parsed.data.name);
 
@@ -70,7 +72,7 @@ export async function assignAgentAction(_: ActionState, formData: FormData): Pro
   await requirePermission("agents.update");
   const parsed = assignAgentSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
-  await requireCompanyAccess(parsed.data.companyId, "FULL");
+  await requireCompanyCapability(parsed.data.companyId, "agents_edit");
   const session = await requireSession();
   const link = await db.companyAgent.findUnique({ where: { companyId_agentId: { companyId: parsed.data.companyId, agentId: parsed.data.agentId } } });
   if (link && !link.removedAt) return { status: "error", message: "This agent is already assigned to that company." };
@@ -117,7 +119,7 @@ export async function removeAgentAssignmentAction(_: ActionState, formData: Form
   await requirePermission("agents.update");
   const agentId = String(formData.get("agentId") || "");
   const companyId = String(formData.get("companyId") || "");
-  await requireCompanyAccess(companyId, "FULL");
+  await requireCompanyCapability(companyId, "agents_edit");
   const session = await requireSession();
   const link = await db.companyAgent.findUnique({ where: { companyId_agentId: { companyId, agentId } } });
   if (!link || link.removedAt) return { status: "error", message: "This assignment no longer exists." };

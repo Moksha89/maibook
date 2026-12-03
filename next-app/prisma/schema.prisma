@@ -198,6 +198,9 @@ model User {
   devices             DeviceRegistration[]
   otpChallenges       OtpChallenge[]
   companyAccess       CompanyAccess[]
+  ownerAccess         OwnerAccess[]
+  siteAccess          UserSiteAccess[]
+  uplineGroupAccess   UserUplineGroupAccess[]
   apiTokens           ApiToken[]
   auditLogs           AuditLog[]
 
@@ -390,12 +393,40 @@ model CompanyAccess {
   userId    String      @map("user_id") @db.Uuid
   companyId String      @map("company_id") @db.Uuid
   level     AccessLevel
+  /// Granular per-company toggles (entries/settlements/reports x view/create/edit/delete). NULL = derive from `level`. Never exceeds the user's role.
+  permissions Json?
   user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@id([userId, companyId])
   @@index([companyId, level])
   @@map("company_access")
+}
+
+/// Per-employee assignment of a site (Employees only; Managers / Admins / SuperAdmins keep company scoping and ignore these rows).
+model UserSiteAccess {
+  userId String      @map("user_id") @db.Uuid
+  siteId String      @map("site_id") @db.Uuid
+  level  AccessLevel
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  site   Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@id([userId, siteId])
+  @@index([siteId, level])
+  @@map("user_site_access")
+}
+
+/// Per-employee assignment of an upline group (same rules as UserSiteAccess).
+model UserUplineGroupAccess {
+  userId  String      @map("user_id") @db.Uuid
+  groupId String      @map("group_id") @db.Uuid
+  level   AccessLevel
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group   UplineGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([userId, groupId])
+  @@index([groupId, level])
+  @@map("user_upline_group_access")
 }
 
 model Agent {
@@ -585,6 +616,7 @@ model UplineGroup {
   members        UplineGroupMember[]
   sites          Site[]
   entries        UplineGroupEntry[]
+  userAccess     UserUplineGroupAccess[]
 
   @@unique([normalizedName])
   @@map("upline_groups")
@@ -700,9 +732,25 @@ model Owner {
   companyLinks   OwnerCompany[]
   shareHistory   OwnerShareHistory[]
   entries        OwnerEntry[]
+  userAccess     OwnerAccess[]
 
   @@unique([companyId, normalizedName])
   @@map("owners")
+}
+
+/// Per-partner (owner / business partner) access for Employee and Manager users, mirroring company_access.
+model OwnerAccess {
+  userId      String      @map("user_id") @db.Uuid
+  ownerId     String      @map("owner_id") @db.Uuid
+  level       AccessLevel
+  /// Granular per-partner toggles (profile/entries/reports x view/edit/create/delete). NULL = derive from `level`. Never exceeds the user's role.
+  permissions Json?
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  owner       Owner       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@id([userId, ownerId])
+  @@index([ownerId, level])
+  @@map("owner_access")
 }
 
 model OwnerPhoneNumber {
@@ -1069,6 +1117,7 @@ model Site {
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   uplineGroup      UplineGroup? @relation(fields: [uplineGroupId], references: [id], onDelete: SetNull)
   identifiers      AgentIdentifier[]
+  userAccess       UserSiteAccess[]
 
   @@index([uplineGroupId])
   @@map("sites")

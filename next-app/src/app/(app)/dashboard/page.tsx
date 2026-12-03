@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Building2, ChartNoAxesCombined, FileBarChart, Globe, IdCard, ReceiptText, UserRoundCog, Users } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
-import { hasPermission, requirePermission } from "@/lib/auth/permissions";
+import { companyScopeFor, hasPermission, requirePermission } from "@/lib/auth/permissions";
 import { getBackupHealth } from "@/lib/services/backups";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
@@ -22,7 +22,7 @@ const quickLinks = [
   ["/companies", "Companies", "companies.read", Building2],
   ["/identifiers", "IDs", "identifiers.read", IdCard],
   ["/agents", "Agents", "agents.read", Users],
-  ["/sites", "Sites", "uplines.read", Globe],
+  ["/sites", "Sites", "sites.read", Globe],
   ["/owners", "Owners & partners", "owners.read", UserRoundCog],
   ["/settlements", "Settlements", "settlements.read", ChartNoAxesCombined],
   ["/reports", "Reports", "reports.read", FileBarChart],
@@ -42,20 +42,23 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const page = Math.max(1, Number.parseInt(pageParam ?? "1", 10) || 1);
   const superAdmin = session.user.roles.some(({ role }) => role.key === "superadmin");
   const access = { deletedAt: null, ...(superAdmin ? {} : { userAccess: { some: { userId: session.userId } } }) };
+  // Per-company grants: settlement tiles follow settlements_view, balances and recent activity follow entries_view.
+  const settlementAccess = { deletedAt: null, ...(await companyScopeFor("settlements_view")) };
+  const entryAccess = { deletedAt: null, ...(await companyScopeFor("entries_view")) };
   const companyWhere = { ...access, ...(q.trim() ? { name: { contains: q.trim(), mode: "insensitive" as const } } : {}) };
   const backupHealth = (await hasPermission("backups.read")) ? await getBackupHealth() : null;
   const [canReadWhatsApp, allowed] = await Promise.all([hasPermission("whatsapp.read"), Promise.all(quickLinks.map(([, , permission]) => hasPermission(permission)))]);
   const start = monthStart();
   const [whatsapp, monthTotals, allTotals, weOwe, theyOwe, pending, companyTotal, companyPage, recent] = await Promise.all([
     canReadWhatsApp ? db.whatsAppConnection.findFirst({ select: { status: true } }) : Promise.resolve(null),
-    signedSettlementTotals({ company: access, settlementDate: { gte: start } }),
-    signedSettlementTotals({ company: access }),
-    db.companyAgent.aggregate({ where: { removedAt: null, company: access, agent: { deletedAt: null }, currentBalance: { lt: 0 } }, _sum: { currentBalance: true }, _count: true }),
-    db.companyAgent.aggregate({ where: { removedAt: null, company: access, agent: { deletedAt: null }, currentBalance: { gt: 0 } }, _sum: { currentBalance: true }, _count: true }),
-    signedSettlementTotals({ company: access, profitDistributedAt: null }),
+    signedSettlementTotals({ company: settlementAccess, settlementDate: { gte: start } }),
+    signedSettlementTotals({ company: settlementAccess }),
+    db.companyAgent.aggregate({ where: { removedAt: null, company: entryAccess, agent: { deletedAt: null }, currentBalance: { lt: 0 } }, _sum: { currentBalance: true }, _count: true }),
+    db.companyAgent.aggregate({ where: { removedAt: null, company: entryAccess, agent: { deletedAt: null }, currentBalance: { gt: 0 } }, _sum: { currentBalance: true }, _count: true }),
+    signedSettlementTotals({ company: settlementAccess, profitDistributedAt: null }),
     db.company.count({ where: companyWhere }),
     db.company.findMany({ where: companyWhere, select: { id: true, name: true, _count: { select: { agents: true, ledgerEntries: { where: { deletedAt: null } } } } }, orderBy: { name: "asc" }, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
-    db.ledgerEntry.findMany({ where: { deletedAt: null, company: access }, orderBy: [{ createdAt: "desc" }], take: 15, select: { id: true, entryType: true, entryDate: true, createdAt: true, remarks: true, company: { select: { id: true, name: true } }, lines: { where: { accountType: "AGENT" }, orderBy: { sequence: "asc" }, take: 1, select: { coins: true, agent: { select: { name: true } } } } } }),
+    db.ledgerEntry.findMany({ where: { deletedAt: null, company: entryAccess }, orderBy: [{ createdAt: "desc" }], take: 15, select: { id: true, entryType: true, entryDate: true, createdAt: true, remarks: true, company: { select: { id: true, name: true } }, lines: { where: { accountType: "AGENT" }, orderBy: { sequence: "asc" }, take: 1, select: { coins: true, agent: { select: { name: true } } } } } }),
   ]);
   const pageBalances = await db.companyAgent.groupBy({ by: ["companyId"], where: { removedAt: null, companyId: { in: companyPage.map((company) => company.id) } }, _sum: { currentBalance: true } });
   const balanceByCompany = new Map(pageBalances.map((row) => [row.companyId, row._sum.currentBalance]));

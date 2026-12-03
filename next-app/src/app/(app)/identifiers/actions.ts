@@ -6,7 +6,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyAccess, requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
+import { canAccessSites, canSeeSite } from "@/lib/auth/site-group-access";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizeName } from "@/lib/domain/normalization";
@@ -34,9 +35,11 @@ async function requireAgentsMatchType(agentIds: string[], _type: "AGENT" | "SUB_
 
 export async function createIdentifierAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("identifiers.create");
-  const siteId = String(formData.get("siteId") || "");
-  if (!siteId) return { status: "error", message: "Select a site." };
-  const site = await db.site.findUnique({ where: { id: siteId }, select: { id: true } });
+  const siteId = String(formData.get("siteId") || "") || null;
+  if (!siteId && (await canAccessSites())) return { status: "error", message: "Select a site." };
+  if (siteId && !(await canSeeSite(siteId))) { const { forbidden } = await import("next/navigation"); forbidden(); }
+  const site = siteId ? await db.site.findUnique({ where: { id: siteId }, select: { id: true } }) : null;
+  if (siteId && !site) return { status: "error", message: "This site no longer exists." };
   if (!site) return { status: "error", message: "This site no longer exists." };
   const parsed = identifierSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
@@ -46,7 +49,7 @@ export async function createIdentifierAction(_: ActionState, formData: FormData)
   const splits = splitsParsed.splits;
   const primaryId = settlementPrimaryAgentId(parsed.data.type, splits);
   const percentageRate = agentRateTotal(splits);
-  if (companyId) await requireCompanyAccess(companyId, "FULL");
+  if (companyId) await requireCompanyCapability(companyId, "identifiers_create");
   const session = await requireSession();
   if (splits.length && !companyId) return { status: "error", message: "Select a company for this agent." };
   if (splits.length && companyId) {
@@ -56,7 +59,7 @@ export async function createIdentifierAction(_: ActionState, formData: FormData)
     if (typeMismatch) return typeMismatch;
   }
   const normalizedValue = normalizeName(parsed.data.value);
-  if (await db.agentIdentifier.findFirst({ where: { siteId: site.id, normalizedValue, deletedAt: null }, select: { id: true } })) return { status: "error", message: "This ID already exists on this site." };
+  if (await db.agentIdentifier.findFirst({ where: { siteId: site?.id ?? undefined, normalizedValue, deletedAt: null }, select: { id: true } })) return { status: "error", message: "This ID already exists on this site." };
   try {
     const identifier = await db.$transaction(async (tx) => {
       const created = await tx.agentIdentifier.create({ data: { value: parsed.data.value, type: parsed.data.type, percentageRate: percentageRate, companyId, agentId: primaryId, siteId: site.id, normalizedValue } });
@@ -86,8 +89,8 @@ export async function updateIdentifierAction(_: ActionState, formData: FormData)
   if (!splitsParsed.ok) return { status: "error", message: splitsParsed.message };
   const splits = splitsParsed.splits;
   const agentId = settlementPrimaryAgentId(parsed.data.type, splits);
-  if (existing.companyId) await requireCompanyAccess(existing.companyId, "FULL");
-  if (companyId) await requireCompanyAccess(companyId, "FULL");
+  if (existing.companyId) await requireCompanyCapability(existing.companyId, "identifiers_edit");
+  if (companyId) await requireCompanyCapability(companyId, "identifiers_edit");
   const session = await requireSession();
   if (splits.length && !companyId) return { status: "error", message: "Select a company for this agent." };
   const percentageRate = agentRateTotal(splits);
@@ -119,7 +122,7 @@ export async function setIdentifierStatusAction(_: ActionState, formData: FormDa
   const status = formData.get("status") === "ACTIVE" ? "ACTIVE" : "INACTIVE";
   const existing = await db.agentIdentifier.findFirst({ where: { id: identifierId, deletedAt: null } });
   if (!existing) return { status: "error", message: "This ID no longer exists." };
-  if (existing.companyId) await requireCompanyAccess(existing.companyId, "FULL");
+  if (existing.companyId) await requireCompanyCapability(existing.companyId, "identifiers_edit");
   const session = await requireSession();
   await db.agentIdentifier.update({ where: { id: existing.id }, data: { status } });
   await db.auditLog.create({ data: { actorId: session.userId, companyId: existing.companyId, action: `identifier.${status === "ACTIVE" ? "activate" : "deactivate"}`, entityType: "AgentIdentifier", entityId: existing.id, requestId: randomUUID(), newValues: { status } } });
@@ -159,7 +162,7 @@ export async function assignIdentifierAgentAction(_: ActionState, formData: Form
   const existing = await db.agentIdentifier.findFirst({ where: { id: identifierId, deletedAt: null } });
   if (!existing) return { status: "error", message: "This ID no longer exists." };
   if (!existing.companyId) return { status: "error", message: "Link a company to this ID first." };
-  await requireCompanyAccess(existing.companyId, "FULL");
+  await requireCompanyCapability(existing.companyId, "identifiers_edit");
   const assigned = await db.companyAgent.findMany({ where: { companyId: existing.companyId, agentId: { in: splits.map((row) => row.agentId) } } });
   if (assigned.length !== splits.length || assigned.some((row) => row.removedAt)) return { status: "error", message: "Every selected agent must belong to this company." };
   const type = String(formData.get("type") || existing.type) === "SUB_AGENT" ? "SUB_AGENT" : "AGENT";
@@ -185,7 +188,7 @@ export async function unassignIdentifierAgentAction(_: ActionState, formData: Fo
   const identifierId = String(formData.get("identifierId") || "");
   const existing = await db.agentIdentifier.findFirst({ where: { id: identifierId, deletedAt: null } });
   if (!existing) return { status: "error", message: "This ID no longer exists." };
-  if (existing.companyId) await requireCompanyAccess(existing.companyId, "FULL");
+  if (existing.companyId) await requireCompanyCapability(existing.companyId, "identifiers_edit");
   const openAssignments = await db.identifierAgentAssignment.count({ where: { identifierId: existing.id, effectiveTo: null } });
   if (!existing.agentId && !openAssignments) return { status: "success", message: "This ID has no agent assigned." };
   const session = await requireSession();

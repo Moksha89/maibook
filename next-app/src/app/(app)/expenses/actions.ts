@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { createExpense, deleteExpense, updateExpense } from "@/lib/services/expenses";
@@ -25,7 +25,7 @@ export async function createExpenseAction(_: ActionState, formData: FormData): P
   await requirePermission("expenses.create");
   const parsed = createExpenseSchema.safeParse(read(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
-  await requireCompanyAccess(parsed.data.companyId, "FULL");
+  await requireCompanyCapability(parsed.data.companyId, "expenses_create");
   const company = await db.company.findFirst({ where: { id: parsed.data.companyId, deletedAt: null }, select: { id: true } });
   if (!company) return { status: "error", message: "This company no longer exists." };
   const session = await requireSession();
@@ -44,7 +44,7 @@ export async function updateExpenseAction(_: ActionState, formData: FormData): P
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
   const existing = await db.expense.findFirst({ where: { id: parsed.data.expenseId, deletedAt: null }, select: { companyId: true } });
   if (!existing) return { status: "error", message: "This expense no longer exists." };
-  await requireCompanyAccess(existing.companyId, "FULL");
+  await requireCompanyCapability(existing.companyId, "expenses_edit");
   const session = await requireSession();
   const { expenseId, ...input } = parsed.data;
   try {
@@ -60,7 +60,8 @@ export async function deleteExpenseAction(_: ActionState, formData: FormData): P
   await requirePermission("expenses.delete");
   const expense = await db.expense.findFirst({ where: { id: String(formData.get("expenseId") || ""), deletedAt: null }, select: { id: true, companyId: true } });
   if (!expense) return { status: "error", message: "This expense no longer exists." };
-  await requireCompanyAccess(expense.companyId, "FULL");
+  // Deleting an expense is an entry-level (soft) delete: role expenses.delete AND the company grant's entry-delete toggle.
+  await requireCompanyCapability(expense.companyId, "expenses_delete");
   const session = await requireSession();
   try {
     await deleteExpense(expense.id, session.userId, randomUUID());

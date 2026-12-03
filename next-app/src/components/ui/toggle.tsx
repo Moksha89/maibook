@@ -2,7 +2,6 @@
 
 import { createElement, useId, useState, type ElementType, type InputHTMLAttributes, type ReactNode } from "react";
 import { clsx } from "clsx";
-import { Check, X } from "lucide-react";
 
 type ToggleIcon = ElementType<{ className?: string; strokeWidth?: number }>;
 
@@ -35,18 +34,16 @@ export function SegmentedToggle({ options, name, defaultValue, value, onChange, 
 }
 
 /**
- * On/off switch in the same style: a pill track with a blue pill knob that slides between a cross (off) and a tick (on).
- * It is a native checkbox with role="switch", so it posts exactly like the checkbox it replaces (`name`, value "on").
+ * Compact on/off switch in the MyBook palette: grey track when off, gold when on, white knob.
+ * Native checkbox with role="switch", so it posts exactly like the checkbox it replaces (`name`, value "on").
  */
 export function Switch({ label, className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "role" | "className"> & { label?: ReactNode; className?: string }) {
   return (
     <label className={clsx("inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#0d1a2c] has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-55", className)}>
-      <span className="relative inline-block h-7 w-14 shrink-0">
+      <span className="relative inline-block h-5 w-9 shrink-0">
         <input type="checkbox" role="switch" {...props} className="peer absolute inset-0 z-20 m-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed" />
-        <span aria-hidden className={clsx("absolute inset-0 rounded-full transition-[box-shadow] peer-focus-visible:ring-2 peer-focus-visible:ring-[#0033ff] peer-focus-visible:ring-offset-1", TRACK, "opacity-70 peer-checked:opacity-100")} />
-        <span aria-hidden className="absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-[#4a5a8a] shadow-sm transition-[transform,background-color] duration-[250ms] ease-out motion-reduce:transition-none peer-checked:translate-x-full peer-checked:bg-[#0033ff]" />
-        <span aria-hidden className="absolute inset-y-0 left-0 grid w-1/2 place-items-center text-white transition-opacity duration-200 peer-checked:opacity-50"><X className="size-3.5" strokeWidth={2.5} /></span>
-        <span aria-hidden className="absolute inset-y-0 right-0 grid w-1/2 place-items-center text-white opacity-50 transition-opacity duration-200 peer-checked:opacity-100"><Check className="size-3.5" strokeWidth={2.5} /></span>
+        <span aria-hidden className="absolute inset-0 rounded-full bg-[#c5cdd6] transition-colors duration-200 peer-checked:bg-[#c9952e] peer-focus-visible:ring-2 peer-focus-visible:ring-[#c9952e] peer-focus-visible:ring-offset-1" />
+        <span aria-hidden className="absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform duration-[200ms] ease-out motion-reduce:transition-none peer-checked:translate-x-4" />
       </span>
       {label ? <span>{label}</span> : null}
     </label>

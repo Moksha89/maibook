@@ -35,7 +35,7 @@ export function ChangePasswordForm() {
       <h2 className="mb-3 text-sm font-bold">Change password</h2>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="text-xs font-bold text-[#0d1a2c]">Current password<Input name="currentPassword" type="password" autoComplete="new-password" className="mt-1" required /></label>
-        <label className="text-xs font-bold text-[#0d1a2c]">New password<Input name="newPassword" type="password" autoComplete="new-password" className="mt-1" required /></label>
+        <label className="text-xs font-bold text-[#0d1a2c]">New password<Input name="newPassword" type="password" autoComplete="new-password" className="mt-1" placeholder="New password (at least 8 characters)" minLength={8} required /></label>
         <label className="text-xs font-bold text-[#0d1a2c]">Confirm new password<Input name="confirmPassword" type="password" autoComplete="new-password" className="mt-1" required /></label>
       </div>
       

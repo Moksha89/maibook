@@ -13,7 +13,7 @@ export async function ledgerExportLines(companyId: string, agentId?: string) {
   const agent = agentId ? await db.agent.findUnique({ where: { id: agentId }, select: { name: true, phone: true } }) : null;
   const lines = await db.ledgerEntryLine.findMany({
     where: { companyId, entry: { deletedAt: null }, ...(agentId ? { agentId } : {}) },
-    include: { agent: { select: { name: true } }, upline: { select: { name: true } }, entry: { select: { entryDate: true, createdAt: true, remarks: true, entryType: true, reference: true } } },
+    include: { agent: { select: { name: true } }, upline: { select: { name: true } }, entry: { select: { entryDate: true, createdAt: true, remarks: true, entryType: true, reference: true, sourceEntity: true, sourceId: true } } },
     orderBy: [{ entry: { entryDate: "asc" } }, { createdAt: "asc" }, { sequence: "asc" }],
     take: 50_000,
   });
@@ -28,10 +28,11 @@ export async function ledgerExportTable(companyId: string, agentId: string | und
   const byEntry = new Map<string, typeof others>();
   for (const other of others) byEntry.set(other.entryId, [...(byEntry.get(other.entryId) ?? []), other]);
   const label = (line: { agent: { name: string } | null; upline: { name: string } | null; entry?: { entryType: string } }) => line.entry?.entryType === "SETTLEMENT" ? "Company" : (line.agent?.name ?? line.upline?.name ?? "Company");
+  // Rate keeps two decimals like the entries card (a whole-number format turned 0.4 into "0" and 0.95 into "1").
   const fmt = (value: { toString(): string }) => Number(value.toString()).toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
   const rows = lines.map((line) => {
     const counterparty = line.entry.entryType === "SETTLEMENT" ? "Company" : agentId ? ledgerCounterpartyName(line, byEntry.get(line.entryId) ?? [], line.entry.entryType, company.name) : "";
-    return [dayStamp(line.entry.entryDate, line.entry.createdAt), counterparty || label(line), line.entry.remarks ?? "", fmt(line.coins), fmt(line.rate), fmt(line.credit), fmt(line.debit), fmt(line.closingBalance)];
+    return [dayStamp(line.entry.entryDate, line.entry.createdAt), counterparty || label(line), line.entry.remarks ?? "", fmt(line.coins), line.rate.toFixed(2), fmt(line.credit), fmt(line.debit), fmt(line.closingBalance)];
   });
   const balance = agentId ? (await db.companyAgent.findFirst({ where: { companyId, agentId }, select: { currentBalance: true } }))?.currentBalance : (await db.companyAgent.aggregate({ where: { companyId, removedAt: null }, _sum: { currentBalance: true } }))._sum.currentBalance;
   const table = { title: agent ? `${agent.name} ledger entries` : `${company.name} ledger entries`, subtitle: `${company.name} · Closing balance ${fmt(balance ?? 0)} · ${rows.length} entries`, columns: ["Date", "Name", "Remarks", "Coins", "Rate", "Credit", "Debit", "Balance"], rows };

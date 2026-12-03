@@ -14,14 +14,15 @@ function ErrorLine({ state }: { state: ActionState }) {
   return state.status === "error" && state.message ? <p className="mt-2 text-xs text-red-600">{state.message}</p> : null;
 }
 
-export function SiteFormBody({ site, groupId, groups }: { site?: { id: string; name: string; uplinePercentage: string; uplineGroupId?: string | null }; groupId?: string; groups?: { id: string; label: string }[] }) {
+/** `groupRequired` (create only): the user holds "Can create sites" only by toggle, so the site must go into one of the listed groups (no "None"). */
+export function SiteFormBody({ site, groupId, groups, groupRequired = false }: { site?: { id: string; name: string; uplinePercentage: string; uplineGroupId?: string | null }; groupId?: string; groups?: { id: string; label: string }[]; groupRequired?: boolean }) {
   const [state, action, pending] = useModalAction(site ? updateSiteAction : createSiteAction, {} as ActionState);
   return <form autoComplete="off" action={action} className="grid gap-2 text-xs">
     {site ? <input type="hidden" name="siteId" value={site.id} /> : null}
     {!site && groupId ? <input type="hidden" name="uplineGroupId" value={groupId} /> : null}
     <label className={modalLabel}>Site name<Input uppercase name="name" defaultValue={site?.name} required className={modalField} /></label>
     <label className={modalLabel}>Upline %<Input name="uplinePercentage" type="number" min="0" max="100" step="0.0001" defaultValue={site?.uplinePercentage} required className={modalField} /></label>
-    {groups && !groupId ? <label className={modalLabel}>Upline<Select name="uplineGroupId" defaultValue={site?.uplineGroupId ?? ""} className={modalField}><option value="">None</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}</Select></label> : null}
+    {groups && !groupId ? <label className={modalLabel}>Upline<Select name="uplineGroupId" defaultValue={site?.uplineGroupId ?? ""} required={groupRequired && !site} className={modalField}><option value="">{groupRequired && !site ? "Select upline group" : "None"}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}</Select></label> : null}
     <ErrorLine state={state} />
     <FormFooter className="!mt-1"><Button type="submit" size="sm" disabled={pending}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : null}{site ? "Save changes" : "Create"}</Button></FormFooter>
   </form>;

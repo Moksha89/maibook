@@ -293,6 +293,12 @@ describe("Baileys adapter over the existing bridge (mocks only)", () => {
     expect(deps.logout).toHaveBeenCalledWith("s1");
     expect(state).toMatchObject({ status: "DISCONNECTED", phoneNumber: null, qrCode: null });
   });
+  it("logout also clears this connection's cached chats", async () => {
+    const clearChats = vi.fn(async () => ({}));
+    const { provider } = setup({ status: "CONNECTED", phoneNumber: "9198" }, { clearChats });
+    await provider.logout();
+    expect(clearChats).toHaveBeenCalledWith("c1");
+  });
   it("sends text through the bridge and refuses templates", async () => {
     const { deps, provider } = setup({ status: "CONNECTED" });
     expect(await provider.send("+919876543210", { kind: "text", body: "x" })).toEqual({ providerMessageId: "BAE5" });

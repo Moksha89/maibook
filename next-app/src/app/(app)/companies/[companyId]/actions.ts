@@ -6,7 +6,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requireGroupAccess, requirePermission } from "@/lib/auth/permissions";
+import { createRightIsScoped, hasPermission, requireAnyPermission, requireCompanyAccess, requireGroupAccess, requireGroupVisible, requirePermission } from "@/lib/auth/permissions";
+import { assertGroupWrite, assignmentsApply, grantCreatorGroupAccess } from "@/lib/auth/site-group-access";
+import { isUuid } from "@/lib/validation/common";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { decimal, splitCreditDebit } from "@/lib/domain/finance";
@@ -36,23 +38,39 @@ export async function createUplineAction(_: ActionState, formData: FormData): Pr
 }
 
 export async function createUplineGroupAction(_: ActionState, formData: FormData): Promise<ActionState> {
-  await requirePermission("uplines.create");
+  // "Can create upline groups": its own permission (SuperAdmin / Admin / Manager through the role, anyone else through the personal toggle).
+  await requirePermission("upline_groups.create");
+  if (!(await hasPermission("upline_groups.read")) && (await assignmentsApply())) { const { forbidden } = await import("next/navigation"); forbidden(); }
+  const scoped = (await createRightIsScoped("upline_groups.create")) || (await assignmentsApply());
   const parsed = uplineGroupSchema.safeParse({ name: formData.get("name") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
+  // A user who holds it ONLY through the toggle must link the group to a company they have FULL access on. Role holders may still create company-less groups.
+  const companyId = String(formData.get("companyId") || "") || null;
+  if (scoped && !companyId) return { status: "error", message: "Pick one of your companies for the new group." };
+  if (companyId) {
+    if (!isUuid(companyId)) return { status: "error", message: "This company is unavailable." };
+    await requireCompanyAccess(companyId, "FULL");
+    const company = await db.company.findFirst({ where: { id: companyId, deletedAt: null }, select: { id: true } });
+    if (!company) return { status: "error", message: "This company is unavailable." };
+  }
   try {
-    const group = await db.uplineGroup.create({ data: { name: parsed.data.name, normalizedName: normalizeName(parsed.data.name) } });
-    await auditCompany(null, "upline_group.create", "UplineGroup", group.id, { newValues: { name: parsed.data.name } });
+    const group = await db.uplineGroup.create({ data: { name: parsed.data.name, normalizedName: normalizeName(parsed.data.name), companyId } });
+    const session = await requireSession();
+    await grantCreatorGroupAccess(session.userId, group.id);
+    await auditCompany(companyId, "upline_group.create", "UplineGroup", group.id, { newValues: { name: parsed.data.name, companyId } });
     revalidatePath("/upline-groups");
     return { status: "success", message: "Upline group created." };
   } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { status: "error", message: "An upline group with this name already exists." }; throw error; }
 }
 
 export async function updateUplineGroupAction(_: ActionState, formData: FormData): Promise<ActionState> {
-  await requirePermission("uplines.update");
+  await requireAnyPermission("uplines.update", "upline_groups.update");
   const groupId = String(formData.get("groupId") || "");
   const group = await db.uplineGroup.findUnique({ where: { id: groupId } });
   if (!group) return { status: "error", message: "This upline group no longer exists." };
   await requireGroupAccess(group.companyId, "FULL");
+  await requireGroupVisible(group.id);
+  await assertGroupWrite(group.id);
   const parsed = uplineGroupSchema.safeParse({ name: formData.get("name") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   try {
@@ -70,6 +88,7 @@ export async function deleteUplineGroupAction(_: ActionState, formData: FormData
   const group = await db.uplineGroup.findUnique({ where: { id: groupId }, include: { members: true } });
   if (!group) return { status: "error", message: "This upline group no longer exists." };
   await requireGroupAccess(group.companyId, "FULL");
+  await requireGroupVisible(group.id);
   await db.uplineGroup.delete({ where: { id: groupId } });
   await auditCompany(group.companyId, "upline_group.delete", "UplineGroup", group.id, { oldValues: { name: group.name, members: group.members.map((m) => ({ uplineId: m.uplineId, percentage: m.percentageRate.toString() })) } });
   if (group.companyId) revalidatePath(`/companies/${group.companyId}`);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { loadCompanySettingReport } from "@/lib/services/company-setting-data";
 import { renderSettingPdf, renderSettingPng } from "@/lib/services/company-setting-render";
@@ -13,7 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ comp
   await requirePermission("companies.read");
   const { companyId } = await params;
   if (!z.string().uuid().safeParse(companyId).success) return new Response("Company not found", { status: 404 });
-  await requireCompanyAccess(companyId, "READ");
+  await requireCompanyCapability(companyId, "reports_view");
   const format = new URL(request.url).searchParams.get("format") ?? "pdf";
   if (!["pdf", "png", "csv"].includes(format)) return new Response("Unknown format", { status: 400 });
   const company = await db.company.findFirst({ where: { id: companyId, deletedAt: null }, select: { name: true, companyType: true } });

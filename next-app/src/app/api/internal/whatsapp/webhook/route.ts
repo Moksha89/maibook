@@ -2,7 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 
 import { hashToken } from "@/lib/auth/crypto";
 import { db } from "@/lib/db";
-import { applyContactNames, asAck, updateChatAck, upsertChatMessages, upsertChatMeta } from "@/lib/services/whatsapp-chat";
+import { applyContactNames, asAck, clearChatData, updateChatAck, upsertChatMessages, upsertChatMeta } from "@/lib/services/whatsapp-chat";
+import { storeStatusUpdate } from "@/lib/services/whatsapp-inbox";
 import { z } from "zod";
 
 /** Long text is cut instead of failing the whole batch. */
@@ -81,17 +82,26 @@ export async function POST(request: Request) {
   }
   if (body.event === "chat_messages" || body.event === "chats" || body.event === "contacts") return Response.json({ ok: true, ignored: true });
   if (body.messageId && body.messageStatus) {
-    // Receipts from WhatsApp itself: DELIVERY_ACK means the message reached the recipient's phone.
+    // Receipts from WhatsApp itself: SERVER_ACK = Sent, DELIVERY_ACK = Delivered, READ = Read.
     if (connection) await updateChatAck(connection.id, body.messageId, asAck(body.messageStatus, true));
+    const mapped = body.messageStatus === "SERVER_ACK" || body.messageStatus === "SENT" || body.messageStatus === "PENDING" ? "SENT"
+      : body.messageStatus === "DELIVERY_ACK" || body.messageStatus === "DELIVERED" ? "DELIVERED"
+      : body.messageStatus === "READ" ? "READ"
+      : body.messageStatus === "ERROR" || body.messageStatus === "FAILED" ? "FAILED"
+      : null;
+    if (mapped) {
+      await storeStatusUpdate(db, { wamid: body.messageId, status: mapped, recipient: "", phoneNumberId: "", at: new Date(), errorDetail: body.error, raw: { messageStatus: body.messageStatus, error: body.error } });
+    }
     const message = await db.whatsAppMessage.findFirst({ where: { providerMessageId: body.messageId } });
-    if (!message) return Response.json({ ok: true, ignored: !connection });
-    if (body.messageStatus === "DELIVERY_ACK" || body.messageStatus === "DELIVERED" || body.messageStatus === "READ") {
-      const now = new Date();
+    if (!message) return Response.json({ ok: true, ignored: !connection && !mapped });
+    const now = new Date();
+    if (mapped === "DELIVERED" || mapped === "READ") {
+      const next = message.status === "FAILED" && mapped === "DELIVERED" ? "FAILED" : "DELIVERED";
       await db.$transaction([
-        db.whatsAppMessage.update({ where: { id: message.id }, data: { status: "DELIVERED", deliveredAt: now } }),
-        ...(message.deliveryId ? [db.reportDelivery.update({ where: { id: message.deliveryId }, data: { status: "DELIVERED", deliveredAt: now } })] : []),
+        db.whatsAppMessage.update({ where: { id: message.id }, data: { status: next, deliveredAt: message.deliveredAt ?? now } }),
+        ...(message.deliveryId ? [db.reportDelivery.update({ where: { id: message.deliveryId }, data: { status: next, deliveredAt: message.deliveredAt ?? now } })] : []),
       ]);
-    } else if (body.messageStatus === "ERROR" && message.status !== "DELIVERED") {
+    } else if (mapped === "FAILED" && message.status !== "DELIVERED") {
       const lastError = body.error || "WhatsApp reported that the message could not be delivered.";
       await db.$transaction([
         db.whatsAppMessage.update({ where: { id: message.id }, data: { status: "FAILED", lastError } }),
@@ -103,5 +113,7 @@ export async function POST(request: Request) {
   if (!body.status) return Response.json({ error: "Invalid payload" }, { status: 400 });
   if (!connection) return Response.json({ error: "Session not found" }, { status: 404 });
   await db.whatsAppConnection.update({ where: { id: connection.id }, data: { status: body.status as "DISCONNECTED" | "INITIALIZING" | "QR_READY" | "CONNECTED" | "FAILED", qrCode: body.qrCode || (body.status === "QR_READY" ? connection.qrCode : null), qrExpiresAt: body.status === "QR_READY" ? new Date(Date.now() + 60_000) : null, phoneNumber: body.phoneNumber || connection.phoneNumber, lastConnectedAt: body.status === "CONNECTED" ? new Date() : connection.lastConnectedAt, lastError: body.error || null } });
+  // The phone removed this linked device: forget its cached chats too, so the next link starts clean.
+  if (body.status === "DISCONNECTED" && /logged this device out/i.test(body.error ?? "")) await clearChatData(connection.id);
   return Response.json({ ok: true });
 }

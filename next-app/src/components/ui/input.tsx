@@ -42,8 +42,11 @@ function IndiaFlag() {
 }
 
 function strengthOf(value: string) {
-  const checks = [value.length >= 8, /[a-z]/.test(value) && /[A-Z]/.test(value), /\d/.test(value), /[^A-Za-z0-9]/.test(value)];
-  return checks.filter(Boolean).length;
+  if (!value) return 0;
+  if (value.length < 8) return 1;
+  if (value.length < 10) return 2;
+  if (value.length < 12) return 3;
+  return 4;
 }
 
 export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "prefix"> {
@@ -75,6 +78,7 @@ function inferConstraints(name: string, type: string, given: Record<string, unkn
   else if (type === "text" && /^(name|displayName)$/.test(name)) Object.assign(out, { minLength: 2, maxLength: 120 });
   else if (type === "text" && name === "username") Object.assign(out, { minLength: 3, maxLength: 80, pattern: "[A-Za-z0-9._\\-]+", title: "Letters, numbers, dots, dashes or underscores" });
   else if (type === "email") Object.assign(out, { maxLength: 254 });
+  else if (type === "password") Object.assign(out, { minLength: 8, maxLength: 128 });
   for (const key of Object.keys(out)) if (given[key] !== undefined) delete out[key];
   return out;
 }
@@ -129,7 +133,7 @@ function BaseInput({ className, icon, prefix, suffix, hint, error, strength, rev
 
   const leading = icon === undefined ? pickIcon(name, type, props.autoComplete) : icon;
   const score = strengthOf(value);
-  const strengthText = !value ? "Use 12+ characters with upper & lower case, a number and a symbol." : ["Too weak", "Weak password", "Fair password", "Good password", "Strong password"][score];
+  const strengthText = !value || value.length < 8 ? "Use at least 8 characters." : ["Too weak", "Weak password", "Fair password", "Good password", "Strong password"][score];
   const barColor = score <= 1 ? "bg-[#e5484d]" : score === 2 ? "bg-[#f5a524]" : "bg-[#2fb36a]";
   const { onInput, onBlur, onInvalid, ...restProps } = props;
   const rest = { autoComplete: isPassword ? "new-password" : "off", ...inferConstraints(name, type, restProps), ...restProps };

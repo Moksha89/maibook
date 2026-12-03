@@ -46,20 +46,39 @@ const MEDIA: Record<string, { icon: typeof ImageIcon; label: string }> = {
   CONTACT: { icon: User, label: "Contact" },
 };
 
+function ChatMedia({ message, kind }: { message: ConversationMessage; kind: "image" | "video" | "audio" | "file" }) {
+  const src = `/api/whatsapp/chat-media/${message.id}`;
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    const media = MEDIA[message.mediaType] || MEDIA.DOCUMENT;
+    const Icon = media.icon;
+    return <div className="flex h-20 items-center gap-2 rounded-md bg-black/[0.04] px-2.5 text-[12.5px] text-[#667781]"><Icon className="size-5 shrink-0" aria-hidden />{media.label} unavailable</div>;
+  }
+  if (kind === "image") return <img src={src} alt={message.body || "Photo"} onError={() => setFailed(true)} className="max-h-64 max-w-full rounded-md bg-black/[0.04] object-contain" />;
+  if (kind === "video") return <video src={src} controls onError={() => setFailed(true)} className="max-h-64 max-w-full rounded-md bg-black/[0.04]" />;
+  if (kind === "audio") return <audio src={src} controls onError={() => setFailed(true)} className="w-full max-w-[240px]" />;
+  return <a href={src} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md bg-black/[0.04] px-2.5 py-2 text-[12.5px] text-[#3b4a54] hover:bg-black/[0.07]"><FileText className="size-5 shrink-0 text-[#54656f]" aria-hidden /><span className="truncate">{message.mediaFilename || "Document"}</span></a>;
+}
+
 function MessageBody({ message }: { message: ConversationMessage }) {
   const text = (message.body || "").trim();
   if (message.mediaType === "TEXT") return <p className="whitespace-pre-wrap break-words">{text}</p>;
   if (message.mediaType === "UNKNOWN") return <p className="italic text-[#667781]">{text || "Unsupported message"}</p>;
+  if (message.mediaType === "IMAGE" || message.mediaType === "STICKER") return <div className="min-w-[180px]"><ChatMedia message={message} kind="image" />{text ? <p className="mt-1 whitespace-pre-wrap break-words">{text}</p> : null}</div>;
+  if (message.mediaType === "VIDEO") return <div className="min-w-[180px]"><ChatMedia message={message} kind="video" />{text ? <p className="mt-1 whitespace-pre-wrap break-words">{text}</p> : null}</div>;
+  if (message.mediaType === "AUDIO") return <ChatMedia message={message} kind="audio" />;
   const media = MEDIA[message.mediaType] || MEDIA.DOCUMENT;
   const Icon = media.icon;
   const label = message.mediaType === "DOCUMENT" ? message.mediaFilename || text || media.label : message.mediaType === "CONTACT" || message.mediaType === "LOCATION" ? text || media.label : media.label;
   const caption = message.mediaType === "DOCUMENT" || message.mediaType === "CONTACT" || message.mediaType === "LOCATION" ? "" : text;
   return (
     <div className="min-w-[180px]">
-      <div className={`flex items-center gap-2 rounded-md bg-black/[0.04] px-2.5 ${message.mediaType === "IMAGE" || message.mediaType === "VIDEO" ? "h-28 justify-center" : "py-2"}`}>
-        <Icon className="size-5 shrink-0 text-[#54656f]" aria-hidden />
-        <span className="truncate text-[12.5px] text-[#3b4a54]">{label}</span>
-      </div>
+      {message.mediaType === "DOCUMENT" ? <ChatMedia message={message} kind="file" /> : (
+        <div className="flex items-center gap-2 rounded-md bg-black/[0.04] px-2.5 py-2">
+          <Icon className="size-5 shrink-0 text-[#54656f]" aria-hidden />
+          <span className="truncate text-[12.5px] text-[#3b4a54]">{label}</span>
+        </div>
+      )}
       {caption ? <p className="mt-1 whitespace-pre-wrap break-words">{caption}</p> : null}
     </div>
   );

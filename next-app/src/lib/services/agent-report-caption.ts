@@ -16,3 +16,18 @@ export function agentReportCaption(input: { agentName: string; companyName: stri
     `Closing balance: *${money(input.balance)}*`,
   ].join("\n");
 }
+
+/**
+ * Caption for the "text + image" WhatsApp send, one WhatsApp-bold item per paragraph (blank line between): agent name, the agent's assigned IDs on this
+ * company and the closing balance with its direction (the PNG carries the full detail; no company name, no credit/debit lines).
+ * Balance sign follows the dashboard: negative = we owe the agent (\"You'll receive\"), positive = the agent owes us (\"you have to pay\").
+ */
+const bold = (text: string) => `*${text.replaceAll("*", "").trim()}*`;
+export function agentReportShortCaption(input: { agentName: string; ids?: string[]; balance: unknown; /** One ID's report: the line reads "ID: X" instead of "IDs: X". */ singleId?: boolean }) {
+  const base = input.agentName.replaceAll("*", "").trim();
+  const name = base; // the agent's name exactly as stored (nothing appended)
+  const amount = Number(whole(input.balance));
+  const direction = amount < 0 ? `You'll receive ${Math.abs(amount).toLocaleString("en-IN")}` : amount > 0 ? `you have to pay ${amount.toLocaleString("en-IN")}` : "Balance 0";
+  const ids = (input.ids ?? []).map((id) => id.replaceAll("*", "").trim()).filter(Boolean);
+  return [bold(name), ids.length ? bold(`${input.singleId && ids.length === 1 ? "ID" : "IDs"}: ${ids.join(", ")}`) : null, bold(direction)].filter(Boolean).join("\n\n"); // a blank line between name, IDs and balance
+}

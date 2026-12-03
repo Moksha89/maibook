@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { LiveRefresh } from "@/components/ui/live-refresh";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs } from "@/components/ui/tabs";
 import { SmartFilter } from "@/components/ui/smart-filter";
 import { hasPermission, requirePermission } from "@/lib/auth/permissions";
@@ -14,22 +13,26 @@ import { ConnectionControl } from "./module/connection-control";
 import { ConnectionDetails } from "./connection-details";
 import { DeliveryForm } from "./delivery-form";
 import { stamp } from "@/lib/format";
-import { conversationMessages, listConversations, refreshChatsFromBridge, seedChatsFromDeliveries, type ConversationItem, type ConversationMessage } from "@/lib/services/whatsapp-chat";
+import { conversationMessages, listConversations, refreshChatsFromBridge, type ConversationItem, type ConversationMessage } from "@/lib/services/whatsapp-chat";
 import { WhatsAppChat } from "./whatsapp-chat";
+import { DeliveryHistoryTable, type DeliveryHistoryItem } from "./delivery-history-preview";
 
 export const metadata: Metadata = { title: "WhatsApp" };
 
-type HistoryRow = {
-  id: string;
-  at: Date;
-  recipient: string;
-  mode: string;
-  status: string;
-  attemptCount: number;
-  lastError: string | null;
-  preview: string;
-  entity: string;
-};
+type HistoryRow = DeliveryHistoryItem & { atDate: Date };
+
+function fileKindOf(kind: string, filename?: string | null): DeliveryHistoryItem["fileKind"] {
+  const name = (filename || "").toLowerCase();
+  if (kind === "IMAGE" || name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".webp")) return "image";
+  if (name.endsWith(".pdf") || kind === "DOCUMENT" && name.endsWith(".pdf")) return "pdf";
+  if (name.endsWith(".csv") || name.endsWith(".xlsx")) return "csv";
+  if (kind === "DOCUMENT" || kind === "IMAGE") return filename ? "file" : "none";
+  return "none";
+}
+
+function iso(value: Date | null | undefined) {
+  return value ? value.toISOString() : null;
+}
 
 export default async function WhatsAppPage({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; page?: string; chat?: string }> }) {
   await requirePermission("whatsapp.read");
@@ -51,8 +54,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
   let thread: { messages: ConversationMessage[]; more: boolean } = { messages: [], more: false };
   let activeKey: string | undefined;
   if (tab === "chat" && connection) {
-    const existingChats = await db.whatsAppChat.count({ where: { connectionId: connection.id } });
-    if (!existingChats) await seedChatsFromDeliveries(connection.id).catch(() => undefined);
+    // Chats come only from the linked phone. (They used to be seeded from delivery history when empty, which brought old chats back after a logout.)
     await refreshChatsFromBridge(connection).catch(() => undefined);
     conversations = await listConversations(connection.id);
     const active = query.chat ? conversations.find((item) => item.key === query.chat || item.jids.includes(query.chat!)) : undefined;
@@ -69,9 +71,11 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
     const delivery = message.deliveryId ? byDelivery.get(message.deliveryId) : undefined;
     if (message.deliveryId) used.add(message.deliveryId);
     const report = delivery?.report;
+    const at = message.sentAt ?? message.createdAt;
     history.push({
       id: message.id,
-      at: message.sentAt ?? message.createdAt,
+      at: at.toISOString(),
+      atDate: at,
       recipient: message.recipient,
       mode: message.mode,
       status: message.status,
@@ -79,13 +83,22 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       lastError: message.lastError,
       preview: report ? `${report.type.replaceAll("_", " ")} · ${report.format}` : message.mode.replaceAll("_", " "),
       entity: report ? `${report.company?.name || "Company"} · ${report.type.replaceAll("_", " ")}` : "Outbound message",
+      caption: "",
+      hasFile: false,
+      fileKind: "none",
+      filename: null,
+      sentAt: iso(message.sentAt),
+      deliveredAt: iso(message.deliveredAt),
+      readAt: null,
     });
   }
   for (const delivery of deliveries) {
     if (used.has(delivery.id)) continue;
+    const at = delivery.sentAt ?? delivery.createdAt;
     history.push({
       id: delivery.id,
-      at: delivery.sentAt ?? delivery.createdAt,
+      at: at.toISOString(),
+      atDate: at,
       recipient: delivery.recipient,
       mode: delivery.mode,
       status: delivery.status,
@@ -93,15 +106,53 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       lastError: delivery.lastError,
       preview: `${delivery.report.type.replaceAll("_", " ")} · ${delivery.report.format}`,
       entity: `${delivery.report.company?.name || "Company"} · ${delivery.report.type.replaceAll("_", " ")}`,
+      caption: "",
+      hasFile: false,
+      fileKind: "none",
+      filename: null,
+      sentAt: iso(delivery.sentAt),
+      deliveredAt: iso(delivery.deliveredAt),
+      readAt: null,
     });
   }
-  history.sort((left, right) => right.at.getTime() - left.at.getTime());
+  // Sends from the WhatsApp icon on a company's agent page are stored by the WhatsApp module (wa_messages), not as report deliveries;
+  // include them here, limited to companies the user can access (the audit row written with each send carries the company).
+  const moduleSends = await db.waMessage.findMany({ where: { direction: "OUTBOUND" }, include: { contact: true }, orderBy: { createdAt: "desc" }, take: 500 });
+  if (moduleSends.length) {
+    const audits = await db.auditLog.findMany({ where: { entityType: "WaMessage", entityId: { in: moduleSends.map((row) => row.id) }, action: { startsWith: "whatsapp.agent_report" }, ...(superAdmin ? {} : { company: accessFilter }) }, select: { entityId: true, company: { select: { name: true } } } });
+    const auditByMessage = new Map(audits.map((row) => [row.entityId, row]));
+    for (const message of moduleSends) {
+      const audit = auditByMessage.get(message.id);
+      if (!audit && !superAdmin) continue;
+      const payload = message.payload as { storedFile?: { filePath?: string; filename?: string; mime?: string } } | null;
+      const stored = payload?.storedFile;
+      const at = message.sentAt ?? message.createdAt;
+      const status = message.status === "SENDING" ? "QUEUED" : message.status;
+      history.push({
+        id: message.id,
+        at: at.toISOString(),
+        atDate: at,
+        recipient: message.contact.e164,
+        mode: message.kind,
+        status,
+        attemptCount: 1,
+        lastError: message.errorMessage,
+        preview: `Agent entries · ${message.kind === "IMAGE" ? (message.body ? "text + image" : "image") : message.kind.toLowerCase()}`,
+        entity: audit ? `${audit.company?.name || "Company"} · agent entries` : "Outbound message",
+        caption: message.body ?? "",
+        hasFile: Boolean(stored?.filePath),
+        fileKind: stored?.filePath ? fileKindOf(message.kind, stored.filename) : "none",
+        filename: stored?.filename ?? null,
+        sentAt: iso(message.sentAt),
+        deliveredAt: iso(message.deliveredAt),
+        readAt: iso(message.readAt),
+      });
+    }
+  }
+  history.sort((left, right) => right.atDate.getTime() - left.atDate.getTime());
   const status = query.status || "";
   const filtered = status ? history.filter((row) => row.status === status) : history;
   const paged = pageRows(filtered, query.page);
-  const statusLabel = (value: string) => value === "SENT" ? "Sent · awaiting delivery" : value === "DELIVERED" ? "Delivered" : value === "QUEUED" ? "Queued" : value === "FAILED" ? "Failed" : value;
-  const statusTone = (value: string) => value === "DELIVERED" ? "success" : value === "FAILED" ? "danger" : value === "SENT" ? "neutral" : "warning";
-
   return <>
     <LiveRefresh active={tab === "chat" || connection?.status === "INITIALIZING" || connection?.status === "QR_READY"} intervalMs={tab === "chat" ? 5000 : 3000} />
     <PageHeader title="WhatsApp" actions={<>
@@ -109,27 +160,16 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       <ConnectionDetails status={linked.view.label} delivery={enabled} phone={connection?.phoneNumber ?? null} lastConnected={stamp(connection?.lastConnectedAt)} lastError={connection?.lastError ?? null} />
     </>} />
     {canSend && reportOptions.length ? <DeliveryForm reports={reportOptions} /> : null}
-    <Tabs className="mt-3 mb-3" label="WhatsApp history" minTabWidth={160} active={tab} items={[{ key: "history", label: "Delivery history", href: "/whatsapp?tab=history" }, { key: "chat", label: "Web WhatsApp", href: "/whatsapp?tab=chat" }, { key: "module", label: "Module", href: "/whatsapp/module" }]} />
+    <Tabs className="mt-3 mb-3" label="WhatsApp history" minTabWidth={160} active={tab} items={[{ key: "history", label: "Delivery history", href: "/whatsapp?tab=history" }, { key: "chat", label: "Web WhatsApp", href: "/whatsapp?tab=chat" }]} />
     {tab === "chat" ? (
       <WhatsAppChat conversations={conversations} activeKey={activeKey} messages={thread.messages} more={thread.more} connected={connection?.status === "CONNECTED"} />
     ) : (
       <section className="overflow-hidden rounded-lg border bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
           <h2 className="text-sm font-bold">Delivery history</h2>
-          <SmartFilter keep={{ tab: "history" }} values={status ? { status } : {}} fields={[{ name: "status", label: "Delivery status", type: "select", options: [{ value: "QUEUED", label: "Queued" }, { value: "SENT", label: "Sent" }, { value: "DELIVERED", label: "Delivered" }, { value: "FAILED", label: "Failed" }] }]} />
+          <SmartFilter keep={{ tab: "history" }} values={status ? { status } : {}} fields={[{ name: "status", label: "Delivery status", type: "select", options: [{ value: "QUEUED", label: "Queued" }, { value: "SENT", label: "Sent" }, { value: "DELIVERED", label: "Delivered" }, { value: "READ", label: "Read" }, { value: "FAILED", label: "Failed" }] }]} />
         </div>
-        <div className="overflow-x-auto"><table data-nofilter className="w-full min-w-[900px] text-left text-xs">
-          <thead className="bg-[#fff4d7] text-[#59400f]"><tr><th className="px-3 py-2">Sent</th><th className="px-3 py-2">Recipient</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Linked</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Retries</th><th className="px-3 py-2">Failure</th></tr></thead>
-          <tbody>{paged.rows.map((row) => <tr key={row.id} className="border-t">
-            <td className="whitespace-nowrap px-3 py-2">{stamp(row.at)}</td>
-            <td className="px-3 py-2 font-mono">{row.recipient}</td>
-            <td className="px-3 py-2">{row.preview}</td>
-            <td className="px-3 py-2">{row.entity}</td>
-            <td className="px-3 py-2"><StatusBadge tone={statusTone(row.status)}>{statusLabel(row.status)}</StatusBadge></td>
-            <td className="px-3 py-2 text-right font-mono">{Math.max(0, row.attemptCount - 1)}</td>
-            <td className="max-w-[260px] truncate px-3 py-2" title={row.lastError || undefined}>{row.lastError || "-"}</td>
-          </tr>)}</tbody>
-        </table></div>
+        <DeliveryHistoryTable rows={paged.rows.map(({ atDate: _atDate, ...row }) => row)} />
         {!filtered.length ? <p className="px-3 py-8 text-center text-xs text-[#647386]">No delivery attempts have been recorded.</p> : null}
         <Pagination pathname="/whatsapp" params={{ tab: "history", status }} page={paged.current} pages={paged.pages} total={paged.total} />
       </section>

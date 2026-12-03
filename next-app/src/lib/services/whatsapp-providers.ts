@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { db } from "@/lib/db";
 import { initializeWhatsAppSession, logoutWhatsAppSession, sendWhatsAppReport, whatsAppSessionStatus } from "@/lib/services/whatsapp-bridge";
+import { clearChatData } from "@/lib/services/whatsapp-chat";
 import { BaileysProvider, type BaileysDeps } from "@/lib/whatsapp/baileys/provider";
 import { cloudConfig, WhatsAppConfigError } from "@/lib/whatsapp/config";
 import { CloudProvider } from "@/lib/whatsapp/cloud/provider";
@@ -16,6 +17,7 @@ export const bridgeDeps: BaileysDeps = {
   updateConnection: async (id, data) => { await db.whatsAppConnection.update({ where: { id }, data }); },
   initialize: initializeWhatsAppSession,
   logout: logoutWhatsAppSession,
+  clearChats: clearChatData,
   liveStatus: whatsAppSessionStatus,
   send: sendWhatsAppReport,
 };

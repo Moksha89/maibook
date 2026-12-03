@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { companyIdsWithCapability, requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { reportRequestSchema } from "@/lib/validation/report";
@@ -13,7 +13,7 @@ export async function generateReportAction(_: ActionState, formData: FormData): 
   await requirePermission("reports.generate");
   const parsed = reportRequestSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
-  await requireCompanyAccess(parsed.data.companyId, "READ");
+  await requireCompanyCapability(parsed.data.companyId, "reports_create");
   const session = await requireSession();
   if (parsed.data.type === "AGENT_LEDGER") {
     const assignment = await db.companyAgent.findFirst({ where: { companyId: parsed.data.companyId, agentId: parsed.data.agentId, removedAt: null } });
@@ -31,6 +31,9 @@ export async function generateReportAction(_: ActionState, formData: FormData): 
 
 export async function createReportTemplateAction(_: ActionState, formData: FormData): Promise<ActionState> {
   await requirePermission("reports.generate");
+  // Templates are global; only someone who may generate reports on at least one company can add one.
+  const generateIds = await companyIdsWithCapability("reports_create");
+  if (generateIds !== null && generateIds.length === 0) return { status: "error", message: "You can't generate reports on any company." };
   const name = String(formData.get("name") || "").trim();
   const type = String(formData.get("type") || "") as "COMPANY_LEDGER" | "AGENT_LEDGER" | "SETTLEMENT" | "PROFIT_DISTRIBUTION" | "UPLINE" | "COMPANY_SUMMARY" | "COMPANY_PNL";
   const body = String(formData.get("body") || "").trim();

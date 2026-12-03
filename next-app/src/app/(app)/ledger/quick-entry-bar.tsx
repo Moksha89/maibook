@@ -26,7 +26,7 @@ const localDate = () => { const now = new Date(); return `${now.getFullYear()}-$
  * a positive amount is received from the counterparty, a negative amount is sent to the counterparty.
  * The selected agent and company are implied in the old app; here they are fixed by the page or picked in the row.
  */
-export function QuickEntryBar({ companies, remarkOptions, initialIdempotencyKey, fixedCompanyId, fixedAgentId }: { companies: QuickEntryCompany[]; remarkOptions: string[]; initialIdempotencyKey: string; fixedCompanyId?: string; fixedAgentId?: string }) {
+export function QuickEntryBar({ companies, remarkOptions, initialIdempotencyKey, fixedCompanyId, fixedAgentId, createCompanyIds, editCompanyIds, deleteCompanyIds }: { companies: QuickEntryCompany[]; remarkOptions: string[]; initialIdempotencyKey: string; fixedCompanyId?: string; fixedAgentId?: string; /** Companies where the user may enter new entries; null / omitted = no restriction, [] = none (the bar then only offers Modify / Delete). */ createCompanyIds?: string[] | null; /** Companies where the user may modify / delete entries (per-company grants). Omitted or null = no restriction. The server enforces the same rule. */ editCompanyIds?: string[] | null; deleteCompanyIds?: string[] | null }) {
   const [state, action, pending] = useModalAction(createTransferAction, {} as ActionState);
   const [savedRemarks, setSavedRemarks] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -46,6 +46,11 @@ export function QuickEntryBar({ companies, remarkOptions, initialIdempotencyKey,
   const [busy, startBusy] = useTransition();
   const [confirmDelete, setConfirmDelete] = useState<EntryRowData | null>(null);
   useEffect(() => { if (!confirmDelete) return; const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setConfirmDelete(null); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [confirmDelete]);
+  // The bar shows for any of create / modify / delete; each part is hidden or greyed when the per-company grant doesn't allow it (the server enforces the same).
+  const createAny = createCompanyIds == null || createCompanyIds.length > 0;
+  const canCreateHere = createCompanyIds == null || createCompanyIds.includes(company?.id ?? "");
+  const showDelete = deleteCompanyIds == null || deleteCompanyIds.length > 0;
+  const showModify = editCompanyIds == null || editCompanyIds.length > 0;
   const counterparty = useMemo(() => company?.agents.find((agent) => agent.id !== ownerId && normalise(agent.name) === normalise(name)), [company, ownerId, name]);
   const amount = Number(coins);
   const received = amount > 0;
@@ -114,6 +119,7 @@ export function QuickEntryBar({ companies, remarkOptions, initialIdempotencyKey,
     });
   }
   function check(event: React.FormEvent<HTMLFormElement>) {
+    if (!canCreateHere) { event.preventDefault(); setClientError("You can't create entries in this company."); return; }
     if (!owner) { event.preventDefault(); setClientError("Choose the agent whose ledger you are entering."); return; }
     if (!counterparty) { event.preventDefault(); setClientError("Select a valid agent of this company in Name."); return; }
     if (!Number.isFinite(amount) || amount === 0) { event.preventDefault(); setClientError("Enter the coins (positive to receive, negative to send)."); return; }
@@ -141,10 +147,10 @@ export function QuickEntryBar({ companies, remarkOptions, initialIdempotencyKey,
         <div className="min-w-0 flex-[1.3] basis-32 [&_input]:uppercase [&_li]:uppercase"><AutocompleteInput name="remarks" aria-label="Remarks" icon={MessageSquare} maxLength={500} uppercase options={[...new Set([...savedRemarks, ...remarkOptions].map((item) => item.toUpperCase()))]} value={remarks} onValueChange={setRemarks} /></div>
         
         <div className="flex h-8 shrink-0 items-center gap-1 [&_button]:!size-6 [&_button_svg]:!size-3" role="toolbar" aria-label="Entry actions">
-          <Button type="submit" size="xs" iconOnly className="!bg-[#ffc107] !text-[#111] !ring-0 hover:!brightness-110" icon={Check} loading={pending || (busy && Boolean(editing))} disabled={!company} aria-label={editing ? "Update entry" : "OK, save entry"} title={editing ? "Update" : "OK"} />
+          {createAny || editing ? <Button type="submit" size="xs" iconOnly className="!bg-[#ffc107] !text-[#111] !ring-0 hover:!brightness-110" icon={Check} loading={pending || (busy && Boolean(editing))} disabled={!company || (!editing && !canCreateHere)} aria-label={editing ? "Update entry" : "OK, save entry"} title={editing ? "Update" : "OK"} /> : null}
           <Button type="button" size="xs" iconOnly variant="secondary" className="!bg-[#795548] !text-white !ring-0 hover:!brightness-110" icon={X} onClick={clear} aria-label="Clear" title="Clear" />
-          <Button type="button" size="xs" iconOnly variant={selected?.deleted ? "secondary" : "danger"} className={selected?.deleted ? "!bg-[#16a34a] !text-white !ring-0 hover:!brightness-110" : "!bg-[#ff5722] !text-white !ring-0 hover:!brightness-110"} icon={selected?.deleted ? RotateCcw : Trash2} onClick={toggleDelete} disabled={!selected || busy} aria-label={selected?.deleted ? "Restore" : "Delete"} title={selected?.deleted ? "Restore the selected entry" : "Delete the selected entry"} />
-          <Button type="button" size="xs" iconOnly variant="secondary" className="!bg-[#2196f3] !text-white !ring-0 hover:!brightness-110" icon={Pencil} onClick={modify} disabled={!selected || selected.deleted || busy} aria-label="Modify" title="Modify the selected entry" />
+          {showDelete ? <Button type="button" size="xs" iconOnly variant={selected?.deleted ? "secondary" : "danger"} className={selected?.deleted ? "!bg-[#16a34a] !text-white !ring-0 hover:!brightness-110" : "!bg-[#ff5722] !text-white !ring-0 hover:!brightness-110"} icon={selected?.deleted ? RotateCcw : Trash2} onClick={toggleDelete} disabled={!selected || busy || (deleteCompanyIds != null && selected.deleted === false && !deleteCompanyIds.includes(selected.companyId ?? "")) || (editCompanyIds != null && selected.deleted === true && !editCompanyIds.includes(selected.companyId ?? ""))} aria-label={selected?.deleted ? "Restore" : "Delete"} title={selected?.deleted ? "Restore the selected entry" : "Delete the selected entry"} /> : null}
+          {showModify ? <Button type="button" size="xs" iconOnly variant="secondary" className="!bg-[#2196f3] !text-white !ring-0 hover:!brightness-110" icon={Pencil} onClick={modify} disabled={!selected || selected.deleted || busy || (editCompanyIds != null && !editCompanyIds.includes(selected.companyId ?? ""))} aria-label="Modify" title="Modify the selected entry" /> : null}
         </div>
       </div>
       {clientError || state.status === "error" ? <p role="alert" className="mt-1.5 px-1 text-xs text-[#b42318]">{clientError || state.message}</p> : owner && counterparty && amount ? <p className="mt-1.5 px-1 text-[11px] text-[#647386]">{owner.name} {received ? "receives" : "sends"} {Math.abs(amount)} {received ? "from" : "to"} {counterparty.name}.</p> : <p className="mt-1 px-1 text-[11px]">{editing ? <span className="text-[11px] font-semibold text-[#1e3a8a]">Modifying the entry with {editing.counterparty}.</span> : null}</p>}

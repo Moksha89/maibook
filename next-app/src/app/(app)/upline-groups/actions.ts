@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireGroupAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireGroupAccess, requireGroupVisible, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { money } from "@/lib/validation/common";
@@ -26,6 +26,7 @@ export async function createUplineGroupEntryAction(_: ActionState, formData: For
   const group = await db.uplineGroup.findUnique({ where: { id: parsed.data.groupId } });
   if (!group) return { status: "error", message: "This upline group no longer exists." };
   await requireGroupAccess(group.companyId, "FULL");
+  await requireGroupVisible(group.id);
   const session = await requireSession();
   const amount = new Prisma.Decimal(parsed.data.amount.toString());
   await db.$transaction(async (tx) => {
@@ -62,6 +63,7 @@ export async function deleteUplineGroupEntryAction(_: ActionState, formData: For
   const entry = await db.uplineGroupEntry.findUnique({ where: { id: entryId }, include: { group: { select: { id: true, companyId: true } } } });
   if (!entry) return { status: "error", message: "This entry no longer exists." };
   await requireGroupAccess(entry.group.companyId, "FULL");
+  await requireGroupVisible(entry.groupId);
   if (entry.deletedAt) return { status: "success", message: "This entry is already deleted." };
   const session = await requireSession();
   await db.$transaction(async (tx) => {
@@ -90,6 +92,7 @@ export async function restoreUplineGroupEntryAction(_: ActionState, formData: Fo
   const entry = await db.uplineGroupEntry.findUnique({ where: { id: entryId }, include: { group: { select: { id: true, companyId: true } } } });
   if (!entry) return { status: "error", message: "This entry no longer exists." };
   await requireGroupAccess(entry.group.companyId, "FULL");
+  await requireGroupVisible(entry.groupId);
   if (!entry.deletedAt) return { status: "success", message: "This entry is already active." };
   const session = await requireSession();
   await db.$transaction(async (tx) => {

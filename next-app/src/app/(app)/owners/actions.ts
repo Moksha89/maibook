@@ -7,6 +7,8 @@ import { Prisma } from "@prisma/client";
 import type { ActionState } from "@/lib/actions/types";
 import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
+import { grantCreatorPartnerAccess, partnerCapabilities, requirePartnerFeature } from "@/lib/auth/partner-access";
+import type { CapabilityKey as PartnerCapability } from "@/lib/auth/partner-grants";
 import { db } from "@/lib/db";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/domain/normalization";
 import { recordOwnerShare } from "@/lib/services/owner-share-history";
@@ -21,21 +23,15 @@ const updateSchema = z.object({ ownerId: z.string().uuid(), ...contact });
 const linkSchema = z.object({ ownerId: z.string().uuid(), companyId: z.string().uuid() });
 const assignSchema = linkSchema.extend({ percentage: share });
 
-type OwnerAccess = { id: string; createdById: string | null; normalizedName: string; companyLinks: { companyId: string }[] };
+type OwnerRef = { id: string };
 
-/** Super admins, the person who created the owner, or anyone with full access to one of its companies (including shareholder partnerships). */
-async function ownerCompanyIds(owner: OwnerAccess) {
-  const ids = new Set(owner.companyLinks.map((link) => link.companyId));
-  const shareholders = await db.shareholder.findMany({ where: { deletedAt: null, normalizedName: owner.normalizedName }, select: { companyId: true } });
-  for (const row of shareholders) ids.add(row.companyId);
-  return ids;
-}
-
-async function requireOwnerAccess(owner: OwnerAccess) {
-  const session = await requireSession();
-  if (session.user.roles.some(({ role }) => role.key === "superadmin") || owner.createdById === session.userId) return;
-  for (const companyId of await ownerCompanyIds(owner)) if (await requireCompanyAccess(companyId, "FULL").then(() => true, () => false)) return;
-  throw new Error("You do not have access to this owner.");
+/**
+ * Partner-level access: SuperAdmin everything; Admin the company-derived rules (creator, or FULL on a linked / shareholder company);
+ * Employee and Manager the per-partner grant (owner_access) for that capability, never above the role. See src/lib/auth/partner-access.ts.
+ */
+async function requireOwnerAccess(owner: OwnerRef, ...capabilities: PartnerCapability[]) {
+  const held = await partnerCapabilities(owner.id);
+  if (capabilities.some((capability) => !held[capability])) throw new Error("You do not have access to this owner.");
 }
 
 function entryPostedAt(entryDate: string, entryTime?: string) {
@@ -101,6 +97,8 @@ async function linkShareholder(tx: Prisma.TransactionClient, owner: { name: stri
 }
 
 export async function createOwnerAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.create");
   const parsed = createSchema.safeParse({ companyId: formData.get("companyId") || "", percentage: formData.get("companyId") ? formData.get("percentage") || 0 : undefined, name: formData.get("name"), email: formData.get("email") || "", phone: formData.get("phone") || "" });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
@@ -114,6 +112,7 @@ export async function createOwnerAction(_: ActionState, formData: FormData): Pro
       if (companyId) await linkShareholder(tx, { name: created.name, email: created.email, phone: parsed.data.phone ? normalizePhone(parsed.data.phone) : null }, companyId, Number(parsed.data.percentage ?? 0));
       return created;
     });
+    await grantCreatorPartnerAccess(owner.id);
     await audit(companyId, "owner.create", owner.id, { newValues: { name: owner.name, companyId, percentage: parsed.data.percentage ?? null } });
   } catch (error) { return { status: "error", message: overHundred(error) ? "Shareholder percentages for that company would go over 100%." : isUnique(error) ? "That owner already exists." : "The owner could not be created." }; }
   if (companyId) revalidatePath(`/companies/${companyId}`);
@@ -122,12 +121,14 @@ export async function createOwnerAction(_: ActionState, formData: FormData): Pro
 }
 
 export async function updateOwnerAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = updateSchema.safeParse({ ownerId: formData.get("ownerId"), name: formData.get("name"), email: formData.get("email") || "", phone: formData.get("phone") || "" });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   const owner = await db.owner.findUnique({ where: { id: parsed.data.ownerId }, include: { phoneNumbers: true, companyLinks: true } });
   if (!owner) return { status: "error", message: "This owner no longer exists." };
-  await requireOwnerAccess(owner);
+  await requireOwnerAccess(owner, "profile_edit");
   const phone = parsed.data.phone ? normalizePhone(parsed.data.phone) : null;
   try {
     await db.$transaction([
@@ -143,12 +144,14 @@ export async function updateOwnerAction(_: ActionState, formData: FormData): Pro
 }
 
 export async function assignOwnerCompanyAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = assignSchema.safeParse({ ownerId: formData.get("ownerId"), companyId: formData.get("companyId"), percentage: formData.get("percentage") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message ?? "Choose a company to assign." };
   const owner = await db.owner.findUnique({ where: { id: parsed.data.ownerId }, include: { companyLinks: true } });
   if (!owner) return { status: "error", message: "This owner no longer exists." };
-  await requireOwnerAccess(owner);
+  await requireOwnerAccess(owner, "profile_edit");
   await requireCompanyAccess(parsed.data.companyId, "FULL");
   if (owner.companyLinks.some((link) => link.companyId === parsed.data.companyId)) return { status: "error", message: "Already assigned to that company." };
   try {
@@ -167,9 +170,12 @@ export async function assignOwnerCompanyAction(_: ActionState, formData: FormDat
 }
 
 export async function unassignOwnerCompanyAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = linkSchema.safeParse({ ownerId: formData.get("ownerId"), companyId: formData.get("companyId") });
   if (!parsed.success) return { status: "error", message: "Invalid company." };
+  await requireOwnerAccess({ id: parsed.data.ownerId }, "profile_edit");
   await requireCompanyAccess(parsed.data.companyId, "FULL");
   const owner = await db.owner.findUnique({ where: { id: parsed.data.ownerId }, select: { normalizedName: true } });
   const removed = await db.$transaction(async (tx) => {
@@ -187,11 +193,13 @@ export async function unassignOwnerCompanyAction(_: ActionState, formData: FormD
 }
 
 export async function deleteOwnerAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.delete");
   const ownerId = String(formData.get("ownerId") || "");
   const owner = await db.owner.findUnique({ where: { id: ownerId }, include: { phoneNumbers: true, companyLinks: true } });
   if (!owner) return { status: "error", message: "This owner no longer exists." };
-  await requireOwnerAccess(owner);
+  await requireOwnerAccess(owner, "profile_edit");
   if (await db.ownerEntry.count({ where: { ownerId: owner.id } })) return { status: "error", message: "This owner has payment entries, so it cannot be deleted." };
   await db.owner.delete({ where: { id: owner.id } });
   await audit(owner.companyLinks[0]?.companyId ?? null, "owner.delete", owner.id, { oldValues: { name: owner.name, email: owner.email, phones: owner.phoneNumbers.map((p) => p.phone), companyIds: owner.companyLinks.map((l) => l.companyId) } });
@@ -200,12 +208,14 @@ export async function deleteOwnerAction(_: ActionState, formData: FormData): Pro
 }
 
 export async function createOwnerEntryAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = ownerEntrySchema.safeParse({ ownerId: formData.get("ownerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), direction: formData.get("direction"), amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   const owner = await db.owner.findUnique({ where: { id: parsed.data.ownerId }, include: { companyLinks: true } });
   if (!owner) return { status: "error", message: "This owner no longer exists." };
-  await requireOwnerAccess(owner);
+  await requireOwnerAccess(owner, "entries_create");
   const session = await requireSession();
   const { entryDate, postedAt } = transferWhen(parsed.data.entryDate, parsed.data.entryTime);
   const entry = await db.ownerEntry.create({ data: { ownerId: owner.id, companyId: null, entryDate, direction: parsed.data.direction, amount: parsed.data.amount, remarks: parsed.data.remarks || null, createdById: session.userId, createdAt: postedAt } });
@@ -215,6 +225,8 @@ export async function createOwnerEntryAction(_: ActionState, formData: FormData)
 }
 
 export async function updateOwnerEntryAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = updateOwnerEntrySchema.safeParse({ entryId: formData.get("entryId"), ownerId: formData.get("ownerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), direction: formData.get("direction"), amount: formData.get("amount"), remarks: formData.get("remarks") || "" });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
@@ -222,7 +234,7 @@ export async function updateOwnerEntryAction(_: ActionState, formData: FormData)
   if (!existing || existing.deletedAt) return { status: "error", message: "This entry no longer exists." };
   if (existing.ownerId !== parsed.data.ownerId) return { status: "error", message: "This entry no longer exists." };
   if (existing.direction === "TRANSFER_OUT" || existing.direction === "TRANSFER_IN") return { status: "error", message: "Edit this transfer from the transfer form." };
-  await requireOwnerAccess(existing.owner);
+  await requireOwnerAccess(existing.owner, "entries_edit");
   const { entryDate, postedAt } = parsed.data.entryDate
     ? transferWhen(parsed.data.entryDate, parsed.data.entryTime)
     : { entryDate: existing.entryDate, postedAt: existing.createdAt };
@@ -236,14 +248,16 @@ export async function updateOwnerEntryAction(_: ActionState, formData: FormData)
 }
 
 export async function deleteOwnerEntryAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const entry = await db.ownerEntry.findUnique({ where: { id: String(formData.get("entryId") || "") }, include: { owner: { include: { companyLinks: true } } } });
   if (!entry || entry.deletedAt) return { status: "error", message: "This entry no longer exists." };
-  await requireOwnerAccess(entry.owner);
+  await requireOwnerAccess(entry.owner, "entries_delete");
   const group = await db.$transaction(async (tx) => {
     const rows = entry.groupId ? await tx.ownerEntry.findMany({ where: { groupId: entry.groupId, deletedAt: null }, include: { owner: { include: { companyLinks: true } } } }) : [entry];
     for (const row of rows) {
-      if (row.ownerId !== entry.ownerId) await requireOwnerAccess(row.owner);
+      if (row.ownerId !== entry.ownerId) await requireOwnerAccess(row.owner, "entries_delete");
       if (row.companyId) await applyShareholderPayment(tx, { ownerName: row.owner.name, companyId: row.companyId, entryId: row.id, direction: row.direction === "RECEIVED" ? "RECEIVED" : "PAID", amount: row.amount, entryDate: row.entryDate, remarks: row.remarks, reverse: true });
       await tx.ownerEntry.update({ where: { id: row.id }, data: { deletedAt: new Date() } });
     }
@@ -255,6 +269,8 @@ export async function deleteOwnerEntryAction(_: ActionState, formData: FormData)
 }
 
 export async function createOwnerTransferAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = transferSchema.safeParse({ fromOwnerId: formData.get("fromOwnerId"), toOwnerId: formData.get("toOwnerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), amount: formData.get("amount"), remarks: formData.get("remarks") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
@@ -264,8 +280,8 @@ export async function createOwnerTransferAction(_: ActionState, formData: FormDa
     db.owner.findUnique({ where: { id: parsed.data.toOwnerId }, include: { companyLinks: true } }),
   ]);
   if (!fromOwner || !toOwner) return { status: "error", message: "That partner no longer exists." };
-  await requireOwnerAccess(fromOwner);
-  await requireOwnerAccess(toOwner);
+  await requireOwnerAccess(fromOwner, "entries_create");
+  await requireOwnerAccess(toOwner, "entries_create");
   const session = await requireSession();
   const { entryDate, postedAt } = transferWhen(parsed.data.entryDate, parsed.data.entryTime);
   const remarks = parsed.data.remarks || null;
@@ -282,6 +298,8 @@ export async function createOwnerTransferAction(_: ActionState, formData: FormDa
 }
 
 export async function updateOwnerTransferAction(_: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePartnerFeature();
+
   await requirePermission("owners.update");
   const parsed = updateTransferSchema.safeParse({ entryId: formData.get("entryId"), fromOwnerId: formData.get("fromOwnerId"), toOwnerId: formData.get("toOwnerId"), entryDate: formData.get("entryDate"), entryTime: formData.get("entryTime"), amount: formData.get("amount"), remarks: formData.get("remarks") });
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
@@ -290,14 +308,14 @@ export async function updateOwnerTransferAction(_: ActionState, formData: FormDa
   if (!existing || existing.deletedAt) return { status: "error", message: "This entry no longer exists." };
   if (existing.direction !== "TRANSFER_OUT" && existing.direction !== "TRANSFER_IN") return { status: "error", message: "This is not a transfer." };
   const group = existing.groupId ? await db.ownerEntry.findMany({ where: { groupId: existing.groupId, deletedAt: null }, include: { owner: { include: { companyLinks: true } } } }) : [existing];
-  for (const row of group) await requireOwnerAccess(row.owner);
+  for (const row of group) await requireOwnerAccess(row.owner, "entries_edit");
   const [fromOwner, toOwner] = await Promise.all([
     db.owner.findUnique({ where: { id: parsed.data.fromOwnerId }, include: { companyLinks: true } }),
     db.owner.findUnique({ where: { id: parsed.data.toOwnerId }, include: { companyLinks: true } }),
   ]);
   if (!fromOwner || !toOwner) return { status: "error", message: "That partner no longer exists." };
-  await requireOwnerAccess(fromOwner);
-  await requireOwnerAccess(toOwner);
+  await requireOwnerAccess(fromOwner, "entries_edit");
+  await requireOwnerAccess(toOwner, "entries_edit");
   const session = await requireSession();
   const { entryDate, postedAt } = transferWhen(parsed.data.entryDate, parsed.data.entryTime, existing.createdAt);
   const remarks = parsed.data.remarks || null;

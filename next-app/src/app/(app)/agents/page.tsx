@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionButton } from "@/components/ui/action-button";
 import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
 import { ViewToggle } from "@/components/ui/view-toggle";
-import { hasPermission, requirePermission } from "@/lib/auth/permissions";
+import { companyIdsWithCapability, fullAccessCompanyIds, hasPermission, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { pageRows } from "@/lib/paging";
@@ -35,13 +35,17 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   const view = await directoryView("agents", query.view);
   const superAdmin = session.user.roles.some(({ role }) => role.key === "superadmin");
   const accessFilter = superAdmin ? {} : { userAccess: { some: { userId: session.userId } } };
-  const [canCreate, canUpdate, canDelete, companies, allAgentNames] = await Promise.all([
-    hasPermission("agents.create"),
-    hasPermission("agents.update"),
+  // Buttons follow the per-company toggles (Agents: Create / Edit; Remove needs FULL access) so users never see a button the server refuses.
+  const [createIds, editIds, fullIds] = await Promise.all([companyIdsWithCapability("agents_create"), companyIdsWithCapability("agents_edit"), fullAccessCompanyIds()]);
+  const [canCreate, canUpdate, canDelete, allCompanies, allAgentNames] = await Promise.all([
+    Promise.resolve(createIds === null || createIds.length > 0),
+    Promise.resolve(editIds === null || editIds.length > 0),
     hasPermission("agents.delete"),
     db.company.findMany({ where: { deletedAt: null, status: "ACTIVE", ...accessFilter }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.agent.findMany({ where: { deletedAt: null }, select: { name: true }, orderBy: { name: "asc" }, take: 1000 }),
   ]);
+  const companies = allCompanies.filter((company) => createIds === null || createIds.includes(company.id));
+  const assignable = allCompanies.filter((company) => editIds === null || editIds.includes(company.id));
   const agents = showDeleted ? [] : await db.agent.findMany({
     where: {
       deletedAt: null,
@@ -56,7 +60,11 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   const paged = pageRows(agents, query.page);
   const pagedDeleted = pageRows(deletedAgents, query.page);
   const filterValues = Object.fromEntries(Object.entries({ q, status: statusFilter, company: companyFilter }).filter(([, value]) => value)) as Record<string, string>;
-  const rowActions = (agent: (typeof agents)[number]) => canUpdate || canDelete ? <div className="flex justify-end gap-1">{canUpdate ? <FormModal compact trigger="Edit" title={`Edit ${agent.name}`}><EditAgentForm canAssign={canUpdate} assignableCompanies={companies.filter((company) => !agent.companies.some((link) => link.companyId === company.id))} agent={{ id: agent.id, name: agent.name, phone: agent.phone, email: agent.email, assignments: agent.companies.map((link) => ({ companyId: link.companyId, companyName: link.company.name, balance: whole(link.currentBalance) })) }} /></FormModal> : null}{canUpdate ? <ActionButton action={setAgentStatusAction} fields={{ agentId: agent.id, status: agent.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={agent.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{canDelete ? <ActionButton action={deleteAgentAction} fields={{ agentId: agent.id }} label="Remove" danger confirmMessage={`Remove ${agent.name}?`} /> : null}</div> : null;
+  const rowActions = (agent: (typeof agents)[number]) => {
+    const mayEdit = canUpdate && (editIds === null || agent.companies.some((link) => editIds.includes(link.companyId)));
+    const mayRemove = canDelete && (fullIds === null || agent.companies.some((link) => fullIds.includes(link.companyId)));
+    return mayEdit || mayRemove ? <div className="flex justify-end gap-1">{mayEdit ? <FormModal compact trigger="Edit" title={`Edit ${agent.name}`}><EditAgentForm canAssign={canUpdate} assignableCompanies={assignable.filter((company) => !agent.companies.some((link) => link.companyId === company.id))} agent={{ id: agent.id, name: agent.name, phone: agent.phone, email: agent.email, assignments: agent.companies.map((link) => ({ companyId: link.companyId, companyName: link.company.name, balance: whole(link.currentBalance) })) }} /></FormModal> : null}{mayEdit ? <ActionButton action={setAgentStatusAction} fields={{ agentId: agent.id, status: agent.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={agent.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{mayRemove ? <ActionButton action={deleteAgentAction} fields={{ agentId: agent.id }} label="Remove" danger confirmMessage={`Remove ${agent.name}?`} /> : null}</div> : null;
+  };
 
   return (
     <>

@@ -6,7 +6,7 @@ import { FormModal } from "@/components/ui/form-modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
-import { hasPermission, requirePermission } from "@/lib/auth/permissions";
+import { companyIdsWithCapability, companyScopeFor, hasPermission, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { deleteLedgerEntryAction, restoreLedgerEntryAction } from "./actions";
@@ -25,14 +25,20 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   const session = await requireSession();
   const { companyId, deleted, page } = await searchParams;
   const showDeleted = deleted === "1";
-  const superAdmin = session.user.roles.some(({ role }) => role.key === "superadmin");
-  const companyAccess = superAdmin ? {} : { userAccess: { some: { userId: session.userId } } };
-  const [canCreate, canDelete, canUpdate, companies] = await Promise.all([
+  // Per-company grants: only companies where the user may VIEW entries are listed; create / edit / delete are narrowed per company too.
+  const [viewScope, createIds, editIds, deleteIds] = await Promise.all([companyScopeFor("entries_view"), companyIdsWithCapability("entries_create"), companyIdsWithCapability("entries_edit"), companyIdsWithCapability("entries_delete")]);
+  const [canCreateRole, canDelete, canUpdate, companies] = await Promise.all([
     hasPermission("ledger.create"),
     hasPermission("ledger.delete"),
     hasPermission("ledger.update"),
-    db.company.findMany({ where: { deletedAt: null, status: "ACTIVE", ...companyAccess }, include: { agents: { where: { removedAt: null }, include: { agent: { select: { id: true, name: true } } }, orderBy: { agent: { name: "asc" } } } }, orderBy: { name: "asc" } }),
+    db.company.findMany({ where: { deletedAt: null, status: "ACTIVE", ...viewScope }, include: { agents: { where: { removedAt: null }, include: { agent: { select: { id: true, name: true } } }, orderBy: { agent: { name: "asc" } } } }, orderBy: { name: "asc" } }),
   ]);
+  const canCreate = canCreateRole && (createIds === null || createIds.length > 0);
+  // The entry bar also shows for modify / delete alone (each part follows its own toggle).
+  const barCreateIds = canCreateRole ? createIds : [];
+  const barEditIds = canUpdate ? editIds : [];
+  const barDeleteIds = canDelete ? deleteIds : [];
+  const canBar = canCreate || (barEditIds === null || barEditIds.length > 0) || (barDeleteIds === null || barDeleteIds.length > 0);
   const allowedCompanyIds = companies.map((company) => company.id);
   const selectedCompanyId = companyId && allowedCompanyIds.includes(companyId) ? companyId : undefined;
   const entryWhere = { companyId: selectedCompanyId ? selectedCompanyId : { in: allowedCompanyIds } };
@@ -40,8 +46,10 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
     showDeleted ? Promise.resolve([]) : db.ledgerEntry.findMany({ where: { deletedAt: null, ...entryWhere }, include: { company: { select: { name: true, currency: true } }, lines: { include: { agent: { select: { name: true } } }, orderBy: { sequence: "asc" } } }, orderBy: [{ entryDate: "desc" }, { createdAt: "desc" }] }),
     showDeleted ? db.ledgerEntry.findMany({ where: { deletedAt: { not: null }, entryType: { in: ["TRANSACTION", "MANUAL_AGENT"] }, ...entryWhere }, include: { company: { select: { name: true } }, lines: { where: { accountType: "AGENT" }, include: { agent: { select: { name: true } } }, orderBy: { sequence: "asc" } } }, orderBy: { deletedAt: "desc" } }) : Promise.resolve([]),
   ]);
-  const formCompanies = companies.map((company) => ({ id: company.id, name: company.name, defaultRate: company.defaultRate?.toString() ?? null, agents: company.agents.map(({ agent }) => agent) }));
-  const quickCompanies = companies.map((company) => ({ id: company.id, name: company.name, defaultRate: company.defaultRate?.toString() ?? null, agents: company.agents.map(({ agent, currentBalance }) => ({ id: agent.id, name: agent.name, balance: currentBalance.toString() })) }));
+  const creatable = companies.filter((company) => createIds === null || createIds.includes(company.id));
+  const formCompanies = creatable.map((company) => ({ id: company.id, name: company.name, defaultRate: company.defaultRate?.toString() ?? null, agents: company.agents.map(({ agent }) => agent) }));
+  const barScope = companies.filter((company) => createIds === null || createIds.includes(company.id) || (canUpdate && (editIds === null || editIds.includes(company.id))) || (canDelete && (deleteIds === null || deleteIds.includes(company.id))));
+  const quickCompanies = barScope.map((company) => ({ id: company.id, name: company.name, defaultRate: company.defaultRate?.toString() ?? null, agents: company.agents.map(({ agent, currentBalance }) => ({ id: agent.id, name: agent.name, balance: currentBalance.toString() })) }));
   const remarkOptions = [...new Set(entries.map((entry) => entry.remarks?.trim()).filter((value): value is string => Boolean(value)))].slice(0, 300);
   const pagedEntries = pageRows(entries, page);
   const pagedDeleted = pageRows(deletedEntries, page);
@@ -56,7 +64,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
       <Pagination pathname="/ledger" params={{ companyId: selectedCompanyId }} page={pagedEntries.current} pages={pagedEntries.pages} total={pagedEntries.total} />
     </section>
     )}
-    {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted entries</h2><SmartFilter keep={{ deleted: "1" }} values={selectedCompanyId ? { companyId: selectedCompanyId } : {}} fields={[{ name: "companyId", label: "Company", type: "select", options: companies.map((company) => ({ value: company.id, label: company.name })) }]} /></div><div className="overflow-x-auto"><table data-nofilter className="w-full min-w-[760px] text-left text-xs"><thead className="bg-[#f4f6f8]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">Agents</th><th className="px-3 py-2">Deleted</th><th className="px-3 py-2 text-right">Action</th></tr></thead><tbody>{pagedDeleted.rows.map((entry) => <tr key={entry.id} className="border-t"><td className="px-3 py-2">{dayStamp(entry.entryDate, entry.createdAt)}</td><td className="px-3 py-2">{entry.company.name}</td><td className="px-3 py-2">{entry.lines.map((line) => line.agent?.name || line.accountType).join(" / ")}</td><td className="px-3 py-2">{stamp(entry.deletedAt)}</td><td className="px-3 py-2 text-right">{canUpdate ? <form autoComplete="off" action={restoreLedgerEntryAction}><input type="hidden" name="entryId" value={entry.id} /><input type="hidden" name="companyId" value={entry.companyId} /><Button type="submit" size="xs" iconOnly variant="secondary">Restore and recalculate</Button></form> : null}</td></tr>)}</tbody></table></div>{!deletedEntries.length ? <p className="px-3 py-6 text-center text-xs text-[#647386]">No deleted entries.</p> : null}<Pagination pathname="/ledger" params={{ companyId: selectedCompanyId, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : null}
-    {!showDeleted && canCreate && quickCompanies.length ? <QuickEntryBar key={selectedCompanyId ?? "all"} companies={selectedCompanyId ? quickCompanies.filter((company) => company.id === selectedCompanyId) : quickCompanies} remarkOptions={remarkOptions} initialIdempotencyKey={randomUUID()} /> : null}
+    {showDeleted ? <section className="overflow-hidden rounded-lg border bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"><h2 className="text-sm font-bold">Deleted entries</h2><SmartFilter keep={{ deleted: "1" }} values={selectedCompanyId ? { companyId: selectedCompanyId } : {}} fields={[{ name: "companyId", label: "Company", type: "select", options: companies.map((company) => ({ value: company.id, label: company.name })) }]} /></div><div className="overflow-x-auto"><table data-nofilter className="w-full min-w-[760px] text-left text-xs"><thead className="bg-[#f4f6f8]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">Agents</th><th className="px-3 py-2">Deleted</th><th className="px-3 py-2 text-right">Action</th></tr></thead><tbody>{pagedDeleted.rows.map((entry) => <tr key={entry.id} className="border-t"><td className="px-3 py-2">{dayStamp(entry.entryDate, entry.createdAt)}</td><td className="px-3 py-2">{entry.company.name}</td><td className="px-3 py-2">{entry.lines.map((line) => line.agent?.name || line.accountType).join(" / ")}</td><td className="px-3 py-2">{stamp(entry.deletedAt)}</td><td className="px-3 py-2 text-right">{canUpdate && (editIds === null || editIds.includes(entry.companyId)) ? <form autoComplete="off" action={restoreLedgerEntryAction}><input type="hidden" name="entryId" value={entry.id} /><input type="hidden" name="companyId" value={entry.companyId} /><Button type="submit" size="xs" iconOnly variant="secondary">Restore and recalculate</Button></form> : null}</td></tr>)}</tbody></table></div>{!deletedEntries.length ? <p className="px-3 py-6 text-center text-xs text-[#647386]">No deleted entries.</p> : null}<Pagination pathname="/ledger" params={{ companyId: selectedCompanyId, deleted: "1" }} page={pagedDeleted.current} pages={pagedDeleted.pages} total={pagedDeleted.total} /></section> : null}
+    {!showDeleted && canBar && quickCompanies.length ? <QuickEntryBar createCompanyIds={barCreateIds} editCompanyIds={barEditIds} deleteCompanyIds={barDeleteIds} key={selectedCompanyId ?? "all"} companies={selectedCompanyId ? quickCompanies.filter((company) => company.id === selectedCompanyId) : quickCompanies} remarkOptions={remarkOptions} initialIdempotencyKey={randomUUID()} /> : null}
   </>;
 }

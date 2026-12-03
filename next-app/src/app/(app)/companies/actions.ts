@@ -4,8 +4,10 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyAccess, requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
+import { creatorCompanyAccess } from "@/lib/auth/grant-subset";
+import { isSuperAdmin } from "@/lib/auth/user-guards";
 import { db } from "@/lib/db";
 import { normalizeName } from "@/lib/domain/normalization";
 import type { ActionState } from "@/lib/actions/types";
@@ -35,6 +37,8 @@ export async function createCompanyAction(_: ActionState, formData: FormData): P
         notes: parsed.data.notes || null,
         currency: parsed.data.currency,
         defaultRate: parsed.data.defaultRate === "" || parsed.data.defaultRate === undefined ? null : parsed.data.defaultRate,
+        // The creator can open what they create: a non-SuperAdmin gets FULL access to the new company in this same create (one transaction).
+        userAccess: creatorCompanyAccess(session.userId, isSuperAdmin(session.user)),
         auditLogs: { create: { actorId: session.userId, action: "company.create", entityType: "Company", requestId: randomUUID(), newValues: { name: parsed.data.name, code: parsed.data.code, companyType: parsed.data.companyType } } },
       },
     });
@@ -50,7 +54,7 @@ export async function changeCompanyStatusAction(formData: FormData) {
   await requirePermission("companies.update");
   const session = await requireSession();
   const companyId = String(formData.get("companyId") || "");
-  await requireCompanyAccess(companyId, "FULL");
+  await requireCompanyCapability(companyId, "company_edit");
   const status = formData.get("status") === "ACTIVE" ? "ACTIVE" : "INACTIVE";
   await db.company.update({
     where: { id: companyId },
@@ -66,7 +70,7 @@ export async function updateCompanyAction(_: ActionState, formData: FormData): P
   await requirePermission("companies.update");
   const parsed = updateCompanySchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message, fieldErrors: parsed.error.flatten().fieldErrors };
-  await requireCompanyAccess(parsed.data.companyId, "FULL");
+  await requireCompanyCapability(parsed.data.companyId, "company_edit");
   const session = await requireSession();
   const existing = await db.company.findFirst({ where: { id: parsed.data.companyId, deletedAt: null } });
   if (!existing) return { status: "error", message: "This company no longer exists." };

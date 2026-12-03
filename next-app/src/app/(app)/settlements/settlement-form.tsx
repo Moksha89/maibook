@@ -12,6 +12,7 @@ import type { ActionState } from "@/lib/actions/types";
 import { createSettlementAction } from "./actions";
 import { balanceColor } from "@/lib/format";
 import { previewCommissionTotal, type AgentSplit } from "@/lib/services/identifier-agent-assignment";
+import { decimalAmountProps } from "@/lib/input/decimal-amount";
 
 interface IdentifierOption { id: string; value: string; type: string; agentName: string; splits?: { name: string; percentage: number }[]; cmSplits?: AgentSplit[]; primaryAgentId?: string | null; percentageRate: string; sitePercentage?: string | null; balance: string; agentBalance: string }
 interface CompanyOption { id: string; name: string; identifiers: IdentifierOption[]; uplines: { id: string; name: string; percentageRate: string }[] }
@@ -85,7 +86,7 @@ export function SettlementFormBody({ companies, initialIdempotencyKey }: { compa
         <Stat label="Agent balance" value={identifier ? money(agentBalance) : "-"} tone={identifier ? balanceColor(agentBalance) : undefined} />
       </div>
       <div className="mt-2 grid grid-cols-3" style={{ columnGap: 12, rowGap: 8 }}>
-        <label className={modalLabel}>Settlement amount<Input name="amount" className={modalField} type="number" step="0.01" required value={amountText} onChange={(event) => setAmountText(event.target.value)} /></label>
+        <label className={modalLabel}>Settlement amount<Input name="amount" className={modalField} required {...decimalAmountProps(amountText, setAmountText)} /></label>
         <label className={modalLabel}>Date<Input name="settlementDate" className={modalField} type="date" defaultValue={new Date().toLocaleDateString("en-CA")} required /></label>
         <label className={modalLabel}>Remarks<Input name="remarks" className={modalField} maxLength={500} /></label>
       </div>

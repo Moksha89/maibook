@@ -10,7 +10,7 @@ import { SmartFilter, type FilterField, type FilterValues } from "@/components/u
  * Generic client-side funnel for every <table> that has no server filter of its own (dashboard, pop-ups,
  * report previews, logs, settings...). Quick search across all columns plus a value pick for columns with few
  * distinct values. Rows are only hidden/shown; nothing is refetched. Opt out with data-nofilter on the table
- * or any ancestor (pages whose toolbar already has a server-side SmartFilter).
+ * or any ancestor (pages whose toolbar already has a server-side SmartFilter). A previous sibling may set data-table-filter-target to place the funnel in a card header instead of its own row.
  */
 type Entry = { id: number; table: HTMLTableElement; host: HTMLDivElement };
 let nextId = 1;
@@ -19,6 +19,24 @@ const hosts = new WeakMap<HTMLTableElement, HTMLDivElement>();
 function wrapperOf(table: HTMLTableElement): HTMLElement {
   const parent = table.parentElement;
   return parent && /overflow-x-auto|overflow-auto/.test(parent.className) ? parent : table;
+}
+
+/** A previous-sibling header slot (`data-table-filter-target`) parks the funnel in a card header instead of a new row. */
+function filterTarget(wrapper: HTMLElement): HTMLElement | null {
+  let sibling = wrapper.previousElementSibling;
+  while (sibling) {
+    const hit = sibling.hasAttribute("data-table-filter-target") ? sibling : sibling.querySelector("[data-table-filter-target]");
+    if (hit instanceof HTMLElement) return hit;
+    sibling = sibling.previousElementSibling;
+  }
+  return null;
+}
+
+function hostBelongs(entry: Entry): boolean {
+  if (!entry.table.isConnected || !entry.host.isConnected) return false;
+  const wrapper = wrapperOf(entry.table);
+  const target = filterTarget(wrapper);
+  return target ? entry.host.parentElement === target : entry.host.nextElementSibling === wrapper;
 }
 
 /** True once React has hydrated (or client-rendered) this node; touching un-hydrated server HTML causes hydration errors. */
@@ -97,7 +115,7 @@ export function TableFilters() {
     const scan = () => {
       scheduled = false;
       pendingRetry = false;
-      const live = current.filter((entry) => entry.table.isConnected && entry.host.isConnected && entry.host.nextElementSibling === wrapperOf(entry.table));
+      const live = current.filter((entry) => hostBelongs(entry));
       for (const entry of current) if (!live.includes(entry)) { entry.host.remove(); hosts.delete(entry.table); }
       const added: Entry[] = [];
       document.querySelectorAll<HTMLTableElement>("table").forEach((table) => {
@@ -107,8 +125,9 @@ export function TableFilters() {
         if (!hydrated(table) || !hydrated(wrapper.parentElement)) { pendingRetry = true; return; }
         const host = document.createElement("div");
         host.dataset.tableFilter = "";
-        host.className = "flex items-center justify-end gap-1 px-2 py-1";
-        wrapper.parentElement.insertBefore(host, wrapper);
+        const target = filterTarget(wrapper);
+        if (target) { host.className = "shrink-0"; target.appendChild(host); }
+        else { host.className = "flex items-center justify-end gap-1 px-2 py-1"; wrapper.parentElement.insertBefore(host, wrapper); }
         hosts.set(table, host);
         added.push({ id: nextId++, table, host });
       });

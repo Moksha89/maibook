@@ -1,7 +1,7 @@
 import { isUuid } from "@/lib/validation/common";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/ui/page-header";
-import { accessibleCompanyIds, requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { companyIdsWithCapability, requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { EditManualAgentForm, EditTransferForm } from "./edit-form";
 
@@ -12,8 +12,8 @@ export default async function EditLedgerEntryPage({ params }: { params: Promise<
   const entry = await db.ledgerEntry.findUnique({ where: { id: entryId }, include: { company: { select: { name: true } }, lines: { where: { accountType: "AGENT" }, include: { agent: { select: { name: true } } }, orderBy: { sequence: "asc" } } } });
   const manual = entry?.entryType === "MANUAL_AGENT" && entry.lines.length === 1;
   if (!entry || entry.deletedAt || (!manual && (entry.entryType !== "TRANSACTION" || entry.lines.length !== 2))) notFound();
-  await requireCompanyAccess(entry.companyId, "FULL");
-  const companyIds = await accessibleCompanyIds();
+  await requireCompanyCapability(entry.companyId, "entries_edit");
+  const companyIds = await companyIdsWithCapability("entries_edit");
   const companies = await db.company.findMany({
     where: { deletedAt: null, status: "ACTIVE", ...(companyIds ? { id: { in: companyIds } } : {}) },
     select: { id: true, name: true, agents: { where: { removedAt: null }, select: { agent: { select: { id: true, name: true } } }, orderBy: { agent: { name: "asc" } } } },

@@ -8,7 +8,7 @@ import { FormModal } from "@/components/ui/form-modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionButton } from "@/components/ui/action-button";
-import { hasPermission, requirePermission } from "@/lib/auth/permissions";
+import { hasPermission, requirePermission, companyIdsWithCapability, fullAccessCompanyIds } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { deleteCompanyAction, setCompanyStatusAction } from "./actions";
@@ -34,6 +34,8 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   const view = await directoryView("companies", requestedView);
   const showDeleted = deleted === "1";
   const superAdmin = session.user.roles.some(({ role }) => role.key === "superadmin");
+  // Edit / Deactivate follow the per-company "Edit company" toggle; Remove needs FULL access (what the server checks).
+  const [editIds, fullIds] = await Promise.all([companyIdsWithCapability("company_edit"), fullAccessCompanyIds()]);
   const [canCreate, canUpdate, canDelete, companies] = await Promise.all([hasPermission("companies.create"), hasPermission("companies.update"), hasPermission("companies.delete"), db.company.findMany({
     where: {
       deletedAt: null,
@@ -53,7 +55,9 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   const filterValues = Object.fromEntries(Object.entries({ q, type: typeFilter, status: statusFilter }).filter(([, value]) => value)) as Record<string, string>;
   const money = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0, signDisplay: "negative" });
   type Row = (typeof companies)[number];
-  const actions = (company: Row) => <div className="flex flex-wrap justify-end gap-1"><LinkButton href={`/companies/${company.id}`} size="xs" iconOnly variant="secondary">Open</LinkButton>{canUpdate ? <FormModal compact trigger="Edit" title={`Edit ${company.name}`}><EditCompanyForm company={{ id: company.id, name: company.name, code: company.code, notes: company.notes, companyType: company.companyType, createdAt: `${company.createdAt.getFullYear()}-${String(company.createdAt.getMonth() + 1).padStart(2, "0")}-${String(company.createdAt.getDate()).padStart(2, "0")}` }} /></FormModal> : null}<CompanyReportLinks company={company} />{canUpdate ? <ActionButton action={setCompanyStatusAction} fields={{ companyId: company.id, status: company.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={company.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{canDelete ? <ActionButton action={deleteCompanyAction} fields={{ companyId: company.id }} label="Remove" danger confirmMessage={`Remove ${company.name}? This cannot be undone.`} /> : null}</div>;
+  const mayEdit = (company: Row) => canUpdate && (editIds === null || editIds.includes(company.id));
+  const mayRemove = (company: Row) => canDelete && (fullIds === null || fullIds.includes(company.id));
+  const actions = (company: Row) => <div className="flex flex-wrap justify-end gap-1"><LinkButton href={`/companies/${company.id}`} size="xs" iconOnly variant="secondary">Open</LinkButton>{mayEdit(company) ? <FormModal compact trigger="Edit" title={`Edit ${company.name}`}><EditCompanyForm company={{ id: company.id, name: company.name, code: company.code, notes: company.notes, companyType: company.companyType, createdAt: `${company.createdAt.getFullYear()}-${String(company.createdAt.getMonth() + 1).padStart(2, "0")}-${String(company.createdAt.getDate()).padStart(2, "0")}` }} /></FormModal> : null}<CompanyReportLinks company={company} />{mayEdit(company) ? <ActionButton action={setCompanyStatusAction} fields={{ companyId: company.id, status: company.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" }} label={company.status === "ACTIVE" ? "Deactivate" : "Activate"} /> : null}{mayRemove(company) ? <ActionButton action={deleteCompanyAction} fields={{ companyId: company.id }} label="Remove" danger confirmMessage={`Remove ${company.name}? This cannot be undone.`} /> : null}</div>;
   const pagedCompanies = pageRows(companies, page);
   const deletedCompanies = showDeleted ? await db.company.findMany({ where: { deletedAt: { not: null }, ...(superAdmin ? {} : { userAccess: { some: { userId: session.userId } } }), ...(q.trim() ? { name: { contains: q.trim(), mode: "insensitive" as const } } : {}) }, select: { id: true, name: true, notes: true, deletedAt: true, deletedById: true }, orderBy: { deletedAt: "desc" } }) : [];
   const pagedDeleted = pageRows(deletedCompanies, page);

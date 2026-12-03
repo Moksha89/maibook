@@ -8,7 +8,7 @@ import { PrismaClient, Prisma } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { partnerBalanceDue, partnerEntryShare, partnerRunningBalances } from "./partner-entries";
 
-const PG_BIN = "/usr/lib/postgresql/17/bin";
+const PG_BIN = process.env.PG_BIN ?? "/usr/lib/postgresql/17/bin";
 const NEXT_APP = join(process.cwd());
 const PRISMA = join(NEXT_APP, "node_modules/.bin/prisma");
 

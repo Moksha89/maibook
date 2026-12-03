@@ -8,7 +8,7 @@ import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs } from "@/components/ui/tabs";
-import { accessibleCompanyIds, requirePermission, siteAccessWhere } from "@/lib/auth/permissions";
+import { accessibleCompanyIds, companyIdsWithCapability, requireAnyPermission, requirePermission, requireSiteVisible, siteAccessWhere, siteLinkedWhere } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { payableShare, signedSettlementShare as signedShare } from "@/lib/domain/finance";
 import { balanceTone, dayStamp, stamp, whole } from "@/lib/format";
@@ -27,25 +27,30 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export default async function SitePage({ params, searchParams }: { params: Promise<{ siteId: string }>; searchParams: Promise<{ tab?: string }> }) {
-  await requirePermission("uplines.read");
+  await requireAnyPermission("uplines.read", "sites.read");
   const { siteId } = await params;
   if (!UUID.test(siteId)) notFound();
   const requested = (await searchParams).tab;
   const tab: Tab = TABS.includes(requested as Tab) ? requested as Tab : "ids";
   const companyIds = await accessibleCompanyIds();
+  await requireSiteVisible(siteId);
   const site = await db.site.findFirst({
-    where: { id: siteId, ...siteAccessWhere(companyIds) },
+    where: { id: siteId },
     include: { uplineGroup: { select: { id: true, name: true } } },
   });
   if (!site) notFound();
+  // The upline percentage shows only when the site is linked to the user's companies (it holds one of their IDs, or sits in a linked group).
+  const linked = companyIds === null || Boolean(await db.site.findFirst({ where: { id: siteId, ...siteLinkedWhere(companyIds) }, select: { id: true } }));
   const identifiers = await db.agentIdentifier.findMany({
     where: { siteId, deletedAt: null, ...(companyIds === null ? {} : { OR: [{ companyId: { in: companyIds } }, { companyId: null }] }) },
     include: { company: { select: { name: true } }, agent: { select: { name: true } }, agentAssignments: { where: { effectiveTo: null }, include: { agent: { select: { name: true } } }, orderBy: [{ effectiveFrom: "asc" }, { position: "asc" }] } },
     orderBy: { value: "asc" },
   });
   const identifierIds = identifiers.map((identifier) => identifier.id);
+  // Settlement rows follow the per-company settlements_view toggle and ledger rows the entries_view toggle (a Custom grant may have neither).
+  const [settlementViewIds, entryViewIds] = await Promise.all([companyIdsWithCapability("settlements_view"), companyIdsWithCapability("entries_view")]);
   const settlements = identifierIds.length ? await db.settlement.findMany({
-    where: { identifierId: { in: identifierIds } },
+    where: { identifierId: { in: identifierIds }, ...(settlementViewIds === null ? {} : { companyId: { in: settlementViewIds } }) },
     include: { identifier: { select: { id: true, value: true, type: true } }, company: { select: { name: true } }, agent: { select: { name: true } } },
     orderBy: [{ settlementDate: "desc" }, { createdAt: "desc" }],
     take: 500,
@@ -54,7 +59,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
   const partsFor = (settlement: (typeof settlements)[number]) => multiSubAgentShares(settlement.identifier.type, settlement.amount.toString(), agentLines.get(settlement.id) ?? [], { name: settlement.agent.name, agentPercentage: settlement.agentPercentage });
   const settlementIds = settlements.map((settlement) => settlement.id);
   const ledgerEntries = settlementIds.length ? await db.ledgerEntry.findMany({
-    where: { sourceEntity: "Settlement", sourceId: { in: settlementIds } },
+    where: { sourceEntity: "Settlement", sourceId: { in: settlementIds }, ...(entryViewIds === null ? {} : { companyId: { in: entryViewIds } }) },
     include: { company: { select: { name: true } }, lines: { include: { agent: { select: { name: true } }, upline: { select: { name: true } } }, orderBy: { sequence: "asc" } } },
     orderBy: [{ entryDate: "desc" }, { createdAt: "desc" }],
     take: 500,
@@ -71,7 +76,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
     <>
       <PageHeader title={site.name} actions={<LinkButton href="/sites" iconOnly icon={ArrowLeft} aria-label="Back to sites" title="Back to sites" className="!size-7 [&_svg]:!size-3.5" />} />
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Upline %" value={`${site.uplinePercentage.toFixed(2)}%`} />
+        <Stat label="Upline %" value={linked ? `${site.uplinePercentage.toFixed(2)}%` : "-"} />
         <Stat label="Upline group" value={site.uplineGroup ? <Link prefetch={false} href={`/upline-groups/${site.uplineGroup.id}`} className="text-[#8a6012] hover:underline">{site.uplineGroup.name}</Link> : "-"} />
         <Stat label="Created" value={stamp(site.createdAt)} />
         <Stat label="IDs" value={String(identifiers.length)} />

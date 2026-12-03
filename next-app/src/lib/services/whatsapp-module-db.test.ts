@@ -21,7 +21,7 @@ import { drainOutbox, enqueueMessage } from "./whatsapp-outbox";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ get db() { return (globalThis as { __waTestDb?: PrismaClient }).__waTestDb; } }));
 
-const PG_BIN = "/usr/lib/postgresql/17/bin";
+const PG_BIN = process.env.PG_BIN ?? "/usr/lib/postgresql/17/bin";
 const PRISMA = join(process.cwd(), "node_modules/.bin/prisma");
 const SECRET = "integration-app-secret";
 const VERIFY = "integration-verify-token-123";

@@ -8,7 +8,7 @@ import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { EntryScopeTabs } from "@/components/ui/entry-scope-tabs";
-import { hasPermission, requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { hasCompanyCapability, hasPermission, requireCompanyCapability, requirePermission } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { pageRows } from "@/lib/paging";
 import { singleCompanyPnl } from "@/lib/services/expenses";
@@ -22,21 +22,25 @@ const money = (value: unknown) => Number(whole(value)).toLocaleString("en-IN");
 
 /** One company's expenses: list with a Create expense button, All/Deleted tabs, and profit, expenses and final PNL. */
 export default async function CompanyExpensesPage({ params, searchParams }: { params: Promise<{ companyId: string }>; searchParams: Promise<{ tab?: string; deleted?: string; page?: string }> }) {
-  await requirePermission("expenses.read");
+  // Expenses open with the read permission, or with delete alone; the company's grant must allow viewing its entries.
+  const canRead = await hasPermission("expenses.read");
+  if (!canRead) await requirePermission("expenses.delete");
   const { companyId } = await params;
   if (!isUuid(companyId)) notFound();
-  await requireCompanyAccess(companyId, "READ");
-  const [company, canCreate, canUpdate, canDelete, fullAccess] = await Promise.all([
+  await requireCompanyCapability(companyId, canRead ? "entries_view" : "expenses_delete");
+  const [company, canCreate, canUpdate, canDelete, grantCreate, grantEdit, grantDelete] = await Promise.all([
     db.company.findFirst({ where: { id: companyId, deletedAt: null }, select: { id: true, name: true, status: true } }),
     hasPermission("expenses.create"),
     hasPermission("expenses.update"),
     hasPermission("expenses.delete"),
-    requireCompanyAccess(companyId, "FULL").then(() => true, () => false),
+    hasCompanyCapability(companyId, "expenses_create"),
+    hasCompanyCapability(companyId, "expenses_edit"),
+    hasCompanyCapability(companyId, "expenses_delete"),
   ]);
   if (!company) notFound();
-  const mayCreate = canCreate && fullAccess;
-  const mayEdit = canUpdate && fullAccess;
-  const mayDelete = canDelete && fullAccess;
+  const mayCreate = canCreate && grantCreate;
+  const mayEdit = canUpdate && grantEdit;
+  const mayDelete = canDelete && grantDelete;
   const query = await searchParams;
   const showDeleted = query.deleted === "1";
 
@@ -53,7 +57,7 @@ export default async function CompanyExpensesPage({ params, searchParams }: { pa
   return (
     <>
       <PageHeader title={`${company.name} expenses`} actions={<LinkButton href="/expenses" iconOnly icon={ArrowLeft} aria-label="Back to expenses" title="Back to expenses" className="!size-7 [&_svg]:!size-3.5" />} />
-      <div className="mb-3 grid grid-cols-3 gap-2">{stat("Company profit", pnl.profit)}{stat("Expenses", pnl.expenses)}{stat("Final PNL", pnl.finalPnl, balanceTone(pnl.finalPnl))}</div>
+      <div className={`mb-3 grid gap-2 ${canRead ? "grid-cols-3" : "grid-cols-1"}`}>{canRead ? stat("Company profit", pnl.profit) : null}{stat("Expenses", pnl.expenses)}{canRead ? stat("Final PNL", pnl.finalPnl, balanceTone(pnl.finalPnl)) : null}</div>
       <EntryScopeTabs pathname={`/expenses/${companyId}`} deleted={showDeleted} />
       <section className="overflow-hidden rounded-lg border bg-white">
         <div className="flex items-center justify-between gap-2 border-b px-3 py-2">

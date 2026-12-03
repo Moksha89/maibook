@@ -79,5 +79,5 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/e2e/ledger.png")
     # 17 hint
     pg.goto(BASE+"/profile"); pg.wait_for_timeout(500)
-    check("17 password hint says 12", "12+" in pg.content() or "At least 12" in pg.content() and "8+" not in pg.content())
+    check("17 password hint says 8", "at least 8 characters" in pg.content() and "12+" not in pg.content())
 print("OK",len(ok),"FAIL",len(bad),bad)

@@ -16,6 +16,8 @@ export interface BaileysDeps {
   updateConnection(id: string, data: Partial<Omit<StoredConnection, "id" | "sessionKey">> & { qrExpiresAt?: Date | null }): Promise<void>;
   initialize(sessionKey: string): Promise<unknown>;
   logout(sessionKey: string): Promise<unknown>;
+  /** Removes the cached chat list and messages of this connection (called after logout). */
+  clearChats?(connectionId: string): Promise<unknown>;
   /** Live status from the bridge /health, or "UNREACHABLE". */
   liveStatus(sessionKey: string): Promise<string>;
   send(sessionKey: string, payload: { recipient: string; text?: string; imageBase64?: string; imageFilename?: string; documentBase64?: string; documentFilename?: string; documentMimetype?: string }): Promise<{ messageId?: string }>;
@@ -63,6 +65,7 @@ export class BaileysProvider implements WhatsAppProvider {
     const row = await this.deps.primaryConnection();
     try { await this.deps.logout(row.sessionKey); } catch { /* bridge may already be logged out */ }
     await this.deps.updateConnection(row.id, { status: "DISCONNECTED", phoneNumber: null, qrCode: null, qrExpiresAt: null });
+    await this.deps.clearChats?.(row.id);
   }
 
   async send(toE164: string, content: OutboundContent): Promise<SendResult> {

@@ -347,6 +347,15 @@ export async function recordOutboundChatMessage(input: OutboundRecordInput) {
 }
 
 
+/** Logout: remove this connection's cached chats and messages so the next link starts clean. Delivery history is kept. */
+export async function clearChatData(connectionId: string) {
+  await db.$transaction([
+    db.whatsAppChatMessage.deleteMany({ where: { connectionId } }),
+    db.whatsAppChat.deleteMany({ where: { connectionId } }),
+    db.whatsAppConnection.update({ where: { id: connectionId }, data: { lastHistorySyncAt: null } }),
+  ]);
+}
+
 /** Pull the live bridge snapshot into the database, and occasionally request older history. Never sends a WhatsApp message or touches the session pairing. */
 export async function refreshChatsFromBridge(connection: { id: string; sessionKey: string; status: string; lastHistorySyncAt: Date | null }) {
   const { listWhatsAppChats, syncWhatsAppHistory } = await import("./whatsapp-bridge");
@@ -360,24 +369,27 @@ export async function refreshChatsFromBridge(connection: { id: string; sessionKe
   await resolveLidChats(connection).catch(() => undefined);
   const stale = !connection.lastHistorySyncAt || Date.now() - connection.lastHistorySyncAt.getTime() > 30 * 60_000;
   if (connection.status !== "CONNECTED" || !stale) return;
-  try {
-    const oldestByChat = await db.whatsAppChat.findMany({
-      where: { connectionId: connection.id, messages: { some: {} } },
-      take: 40,
-      orderBy: { lastMessageAt: "desc" },
-      include: { messages: { orderBy: { timestamp: "asc" }, take: 1 } },
-    });
-    const anchors = oldestByChat.flatMap((chat) => {
-      const oldest = chat.messages[0];
-      return oldest ? [{ jid: chat.jid, oldestMessageId: oldest.providerMessageId, oldestFromMe: oldest.fromMe, oldestTimestamp: oldest.timestamp.getTime() }] : [];
-    });
-    const synced = await syncWhatsAppHistory(connection.sessionKey, { anchors, limitPerChat: 50 });
-    if (synced.chats?.length) await upsertChatMeta(connection.id, synced.chats);
-    if (synced.messages?.length) await importBridgeSnapshot(connection.id, { messages: synced.messages as ChatMessageInput[] });
-  } catch {
-    /* History request is best-effort; Load earlier can retry a single chat. */
-  }
-  await db.whatsAppConnection.update({ where: { id: connection.id }, data: { lastHistorySyncAt: new Date() } });
+  // Backfill older history in the background so opening the Web WhatsApp tab is not held up by the 20s sync.
+  void (async () => {
+    try {
+      const oldestByChat = await db.whatsAppChat.findMany({
+        where: { connectionId: connection.id, messages: { some: {} } },
+        take: 40,
+        orderBy: { lastMessageAt: "desc" },
+        include: { messages: { orderBy: { timestamp: "asc" }, take: 1 } },
+      });
+      const anchors = oldestByChat.flatMap((chat) => {
+        const oldest = chat.messages[0];
+        return oldest ? [{ jid: chat.jid, oldestMessageId: oldest.providerMessageId, oldestFromMe: oldest.fromMe, oldestTimestamp: oldest.timestamp.getTime() }] : [];
+      });
+      const synced = await syncWhatsAppHistory(connection.sessionKey, { anchors, limitPerChat: 50 });
+      if (synced.chats?.length) await upsertChatMeta(connection.id, synced.chats);
+      if (synced.messages?.length) await importBridgeSnapshot(connection.id, { messages: synced.messages as ChatMessageInput[] });
+    } catch {
+      /* History request is best-effort; Load earlier can retry a single chat. */
+    }
+    await db.whatsAppConnection.update({ where: { id: connection.id }, data: { lastHistorySyncAt: new Date() } }).catch(() => undefined);
+  })();
 }
 
 export async function requestEarlierMessages(connection: { id: string; sessionKey: string }, jid: string) {

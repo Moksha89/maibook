@@ -5,12 +5,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import type { ActionState } from "@/lib/actions/types";
-import { requireCompanyAccess, requirePermission } from "@/lib/auth/permissions";
+import { requireCompanyCapabilities, requirePermission } from "@/lib/auth/permissions";
 import { requireSession } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { normalizePhone } from "@/lib/domain/normalization";
 import { initializeWhatsAppSession, logoutWhatsAppSession, whatsAppSessionStatus } from "@/lib/services/whatsapp-bridge";
-import { clearLocalUnread, conversationJids, conversationMessages, requestEarlierMessages, type ConversationMessage } from "@/lib/services/whatsapp-chat";
+import { clearChatData, clearLocalUnread, conversationJids, conversationMessages, requestEarlierMessages, type ConversationMessage } from "@/lib/services/whatsapp-chat";
 
 async function defaultConnection() { return db.whatsAppConnection.upsert({ where: { name: "Primary" }, update: {}, create: { name: "Primary", sessionKey: randomUUID() } }); }
 
@@ -30,20 +30,21 @@ export async function logoutWhatsAppAction(_formData?: FormData): Promise<void> 
   const connection = await defaultConnection();
   try { await logoutWhatsAppSession(connection.sessionKey); } catch {}
   await db.whatsAppConnection.update({ where: { id: connection.id }, data: { status: "DISCONNECTED", phoneNumber: null, qrCode: null, qrExpiresAt: null } });
+  await clearChatData(connection.id);
   revalidatePath("/whatsapp");
 }
 
 const deliverySchema = z.object({ reportId: z.string().uuid(), recipient: z.string().trim().min(8).max(600), mode: z.enum(["TEXT", "IMAGE", "BOTH", "PDF"]) });
 
 export async function queueWhatsAppDeliveryAction(_: ActionState, formData: FormData): Promise<ActionState> {
-  await requirePermission("whatsapp.send");
+  await requirePermission("reports.whatsapp");
   await requirePermission("reports.deliver");
   const parsed = deliverySchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message };
   const session = await requireSession();
   const report = await db.generatedReport.findUnique({ where: { id: parsed.data.reportId } });
   if (!report?.companyId) return { status: "error", message: "The selected report is unavailable." };
-  await requireCompanyAccess(report.companyId, "READ");
+  await requireCompanyCapabilities(report.companyId, "reports_send");
   // Several numbers may be pasted at once, separated by commas, semicolons, or new lines.
   const recipients = [...new Set(parsed.data.recipient.split(/[\s,;]+/).map((value) => normalizePhone(value)).filter(Boolean))];
   if (!recipients.length || recipients.length > 20) return { status: "error", message: "Enter between 1 and 20 WhatsApp numbers." };
@@ -75,13 +76,13 @@ export async function queueWhatsAppDeliveryAction(_: ActionState, formData: Form
 
 /** Re-queues one failed delivery; deliveries already marked SENT are never resent. */
 export async function retryWhatsAppDeliveryAction(_: ActionState, formData: FormData): Promise<ActionState> {
-  await requirePermission("whatsapp.send");
+  await requirePermission("reports.whatsapp");
   await requirePermission("reports.deliver");
   const deliveryId = String(formData.get("deliveryId") || "");
   const session = await requireSession();
   const delivery = await db.reportDelivery.findUnique({ where: { id: deliveryId }, include: { report: true } });
   if (!delivery?.report.companyId) return { status: "error", message: "This delivery is unavailable." };
-  await requireCompanyAccess(delivery.report.companyId, "READ");
+  await requireCompanyCapabilities(delivery.report.companyId, "reports_send");
   if (delivery.status !== "FAILED") return { status: "error", message: "Only failed deliveries can be retried." };
   if (process.env.WHATSAPP_DELIVERY_ENABLED !== "true") return { status: "error", message: "WhatsApp delivery is disabled in this environment." };
   const connection = await defaultConnection();

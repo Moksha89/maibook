@@ -1,9 +1,11 @@
 import { db } from "@/lib/db";
+import { canAccessSites, visibleSiteWhere } from "@/lib/auth/site-group-access";
 
 /** Sites for ID creation. Company-less groups (and unassigned sites) are included; sites in a company the user cannot access are left out. Company is no longer inherited from the group. */
 export async function siteOptionsFor(companies: { id: string }[]) {
   const ids = new Set(companies.map((company) => company.id));
-  const sites = await db.site.findMany({ select: { id: true, name: true, uplineGroup: { select: { companyId: true } } }, orderBy: { name: "asc" } });
+  if (!(await canAccessSites())) return [];
+  const sites = await db.site.findMany({ where: await visibleSiteWhere(), select: { id: true, name: true, uplineGroup: { select: { companyId: true } } }, orderBy: { name: "asc" } });
   return sites.filter((site) => !site.uplineGroup?.companyId || ids.has(site.uplineGroup.companyId)).map((site) => ({ id: site.id, name: site.name }));
 }
 

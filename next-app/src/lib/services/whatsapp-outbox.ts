@@ -7,6 +7,7 @@ import { templateMessage } from "@/lib/whatsapp/templates";
 import type { OutboundContent, WhatsAppProvider } from "@/lib/whatsapp/types";
 import { requiresTemplate } from "@/lib/whatsapp/window";
 import { applyStoredStatuses } from "./whatsapp-inbox";
+import { persistOutboundMedia } from "./whatsapp-delivery-file";
 
 /**
  * Outbound queue. enqueueMessage writes a wa_messages row (QUEUED) and its wa_outbox row in one transaction;
@@ -14,7 +15,7 @@ import { applyStoredStatuses } from "./whatsapp-inbox";
  * sends through the provider and retries 429/5xx with backoff. Permanent errors are dead-lettered at once.
  */
 
-export interface StoredPayload { content: OutboundContent; fallbackTemplate?: { name: string; params: string[] } }
+export interface StoredPayload { content: OutboundContent; fallbackTemplate?: { name: string; params: string[] }; storedFile?: { filePath: string; filename: string; mime: string } }
 
 const KIND = { text: "TEXT", template: "TEMPLATE", image: "IMAGE", document: "DOCUMENT" } as const;
 const json = (value: unknown) => value as Prisma.InputJsonValue;
@@ -85,10 +86,11 @@ export async function drainOutbox(db: PrismaClient, options: DrainOptions) {
       const content = resolveContent(payload, message.contact.lastInboundAt, provider.enforcesServiceWindow, now());
       const result = await provider.send(message.contact.e164, content);
       const sentAt = now();
+      const storedFile = await persistOutboundMedia(message.id, content).catch(() => undefined);
       await db.$transaction(async (tx) => {
         await tx.waMessage.update({ where: { id: message.id }, data: {
           status: "SENT", wamid: result.providerMessageId, sentAt, errorCode: null, errorKind: null, errorMessage: null,
-          payload: json(stripBytes(payload, result.mediaId)),
+          payload: json({ ...stripBytes(payload, result.mediaId), ...(storedFile ? { storedFile } : {}) }),
           ...(content.kind === "template" && message.kind !== "TEMPLATE" ? { templateName: content.name } : {}),
         } });
         await tx.waOutbox.update({ where: { id: outbox.id }, data: { status: "DONE", lockedAt: null, lockedBy: null, lastError: null } });
@@ -150,8 +152,9 @@ export async function sendMessageNow(db: PrismaClient, provider: WhatsAppProvide
   }
   // The message is out: a bookkeeping failure here must not be reported as a failed send.
   try {
+    const storedFile = await persistOutboundMedia(message.id, input.content).catch(() => undefined);
     const updated = await db.$transaction(async (tx) => {
-      const row = await tx.waMessage.update({ where: { id: message.id }, data: { status: "SENT", wamid: result.providerMessageId, sentAt: new Date() } });
+      const row = await tx.waMessage.update({ where: { id: message.id }, data: { status: "SENT", wamid: result.providerMessageId, sentAt: new Date(), ...(storedFile ? { payload: json({ ...stored, storedFile }) } : {}) } });
       await tx.waOutbox.update({ where: { messageId: message.id }, data: { status: "DONE", lockedAt: null, lockedBy: null } });
       await applyStoredStatuses(tx, message.id, result.providerMessageId);
       return row;

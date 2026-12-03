@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useContext, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ImageIcon, Images, LoaderCircle, MessageSquareText, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
-import { Input } from "@/components/ui/input";
+import { ModalCloseContext } from "@/components/ui/modal-context";
+import { toast } from "@/components/ui/toast";
 import { SegmentedToggle } from "@/components/ui/toggle";
 import { WhatsAppGlyph } from "../../whatsapp/module/connection-control";
 import { agentWhatsAppStatusAction, sendAgentReportWhatsAppAction, type AgentWhatsAppResult, type AgentWhatsAppStatus } from "./whatsapp-actions";
@@ -30,6 +31,16 @@ function Body({ companyId, agentId }: { companyId: string; agentId: string }) {
     agentWhatsAppStatusAction(form).then(setStatus).catch((error: unknown) => setStatusError(error instanceof Error ? error.message : "WhatsApp status unavailable"));
   }, [companyId, agentId]);
 
+  // Close the pop-up as soon as the send finishes, success or failure; the outcome is shown as a toast.
+  const close = useContext(ModalCloseContext);
+  const handled = useRef<AgentWhatsAppResult | null>(null);
+  useEffect(() => {
+    if (!result || handled.current === result) return;
+    handled.current = result;
+    toast(result.message, result.status === "success" ? "success" : "error");
+    close?.();
+  }, [result, close]);
+
   const sent = result?.status === "success";
   const blocked = statusError ?? (status && !status.ready ? status.state : null);
   return <form action={action} autoComplete="off" className="grid gap-2 text-xs">
@@ -37,13 +48,10 @@ function Body({ companyId, agentId }: { companyId: string; agentId: string }) {
     <input type="hidden" name="agentId" value={agentId} />
     <input type="hidden" name="key" value={key} />
     <SegmentedToggle name="mode" label="Send" size="xs" className="w-full" value={mode} onChange={setMode} submitOnChange={false} options={MODES} />
-    {status ? <div className="flex items-center gap-2">
-      <Input name="recipient" defaultValue={status.phone ?? ""} placeholder="WhatsApp number" inputMode="tel" aria-label="WhatsApp number" title="WhatsApp number" className="h-8 flex-1 text-xs" />
-      {!status.phone && status.canSavePhone ? <label className="flex shrink-0 items-center gap-1 text-[11px] text-[#53657a]" title="Save this number to the agent"><input type="checkbox" name="savePhone" value="1" defaultChecked />Save</label> : null}
-    </div> : statusError ? null : <p className="flex items-center gap-1.5 text-[#647386]"><LoaderCircle className="size-3.5 animate-spin" />Checking WhatsApp…</p>}
+    {status ? (status.phoneMasked ? <p className="text-xs text-[#152235]">WhatsApp number <span className="font-semibold tabular-nums">{status.phoneMasked}</span></p> : <p className="text-[#b42318]">No WhatsApp number saved</p>) : statusError ? null : <p className="flex items-center gap-1.5 text-[#647386]"><LoaderCircle className="size-3.5 animate-spin" />Checking WhatsApp…</p>}
     {blocked ? <p className="flex items-center gap-1.5 text-[#b42318]"><XCircle className="size-3.5" />{blocked}</p> : null}
     {result ? <p className={`flex items-center gap-1.5 ${sent ? "text-[#067647]" : "text-[#b42318]"}`}>{sent ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}{result.message}</p> : null}
-    <div className="flex justify-end"><Button type="submit" size="xs" disabled={!status?.ready || pending || sent} loading={pending} icon={WhatsAppGlyph}>{sent ? "Sent" : "Send"}</Button></div>
+    <div className="flex justify-end gap-2"><Button type="button" size="xs" variant="secondary" onClick={() => close?.()} disabled={pending}>Cancel</Button><Button type="submit" size="xs" disabled={!status?.ready || !status.phone || pending || sent} loading={pending} icon={WhatsAppGlyph}>{sent ? "Sent" : "Submit"}</Button></div>
   </form>;
 }
 

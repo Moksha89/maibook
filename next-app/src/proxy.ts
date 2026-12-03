@@ -18,6 +18,8 @@ export function proxy(request: NextRequest) {
   const requestId = request.headers.get("x-request-id") || randomUUID();
   const headers = new Headers(request.headers);
   headers.set("x-request-id", requestId);
+  // The authenticated layout reads this to answer a real 403 for pages the user may not open (see lib/auth/route-guards.ts).
+  headers.set("x-pathname", request.nextUrl.pathname);
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("x-request-id", requestId);
   // Security headers (CSP, HSTS, frame, nosniff, referrer) are set for every route in next.config.ts.
